@@ -34,7 +34,7 @@ func (r *RefereeRepository) GetPendingContributorBatches(ctx context.Context, cu
 		COUNT(s.id) AS pending_count,
 		u.assigned_referee_id::text,
 		ref.full_name AS assigned_referee_name,
-		(u.assigned_referee_id = $1) AS is_locked_to_me,
+		COALESCE(u.assigned_referee_id = $1, false) AS is_locked_to_me,
 		MIN(s.created_at) AS oldest_submission
 	FROM users u
 	INNER JOIN submissions s ON s.user_id = u.id
@@ -42,10 +42,10 @@ func (r *RefereeRepository) GetPendingContributorBatches(ctx context.Context, cu
 	WHERE s.status = 'pending'
 	  AND s.ai_validation_result IS NOT NULL
 	  AND (
-		  (s.ai_validation_result->>'passed')::boolean = true 
-		  OR (s.ai_validation_result->>'user_confirmed')::boolean = true
+		  COALESCE((s.ai_validation_result->>'passed')::boolean, false) = true 
+		  OR COALESCE((s.ai_validation_result->>'user_confirmed')::boolean, false) = true
 	  )
-	  AND u.blacklist_status != 'banned'
+	  AND COALESCE(u.blacklist_status, 'none') != 'banned'
 	GROUP BY u.id, u.full_name, u.email, u.reputation_score, u.blacklist_status, u.assigned_referee_id, ref.full_name
 	ORDER BY is_locked_to_me DESC, pending_count DESC, oldest_submission ASC;
 	`
@@ -152,8 +152,8 @@ func (r *RefereeRepository) GetContributorSubmissionsForReview(ctx context.Conte
 	  AND status = 'pending'
 	  AND ai_validation_result IS NOT NULL
 	  AND (
-		  (ai_validation_result->>'passed')::boolean = true 
-		  OR (ai_validation_result->>'user_confirmed')::boolean = true
+		  COALESCE((ai_validation_result->>'passed')::boolean, false) = true 
+		  OR COALESCE((ai_validation_result->>'user_confirmed')::boolean, false) = true
 	  )
 	ORDER BY created_at ASC;
 	`
@@ -302,8 +302,8 @@ func (r *RefereeRepository) ReviewSubmission(ctx context.Context, submissionID, 
 		  AND status = 'pending'
 		  AND ai_validation_result IS NOT NULL
 		  AND (
-			  (ai_validation_result->>'passed')::boolean = true 
-			  OR (ai_validation_result->>'user_confirmed')::boolean = true
+			  COALESCE((ai_validation_result->>'passed')::boolean, false) = true 
+			  OR COALESCE((ai_validation_result->>'user_confirmed')::boolean, false) = true
 		  );
 	`, currentUserID).Scan(&remainingPending)
 	if err != nil {

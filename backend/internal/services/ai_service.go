@@ -90,12 +90,12 @@ YALNIZCA şu JSON şemasında yanıt ver:
 
 	thinkVal := false
 	reqBody := ollamaGenerateRequest{
-		Model:   s.modelName,
-		Prompt:  prompt,
-		Images:  []string{base64Img},
-		Format:  "json",
-		Stream:  false,
-		Think:   &thinkVal,
+		Model:  s.modelName,
+		Prompt: prompt,
+		Images: []string{base64Img},
+		Format: "json",
+		Stream: false,
+		Think:  &thinkVal,
 		Options: map[string]interface{}{
 			"temperature": 0.1,
 		},
