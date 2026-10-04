@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -235,6 +236,7 @@ func (r *RefereeRepository) ReviewSubmission(ctx context.Context, submissionID, 
 	// 2. Karar kuralları ve puanlama
 	var newStatus string
 	var scoreDelta float64
+	var rejectionReason *string
 
 	switch decision {
 	case "approved":
@@ -243,9 +245,23 @@ func (r *RefereeRepository) ReviewSubmission(ctx context.Context, submissionID, 
 	case "rejected":
 		newStatus = "rejected"
 		scoreDelta = 0.00
+		noteTrimmed := strings.TrimSpace(note)
+		if noteTrimmed != "" {
+			rejectionReason = &noteTrimmed
+		} else {
+			defaultReason := "Hakem tarafından reddedildi"
+			rejectionReason = &defaultReason
+		}
 	case "irrelevant":
 		newStatus = "irrelevant"
 		scoreDelta = -10.00
+		noteTrimmed := strings.TrimSpace(note)
+		if noteTrimmed != "" {
+			rejectionReason = &noteTrimmed
+		} else {
+			defaultReason := "Alakasız veya kurallara uymayan görsel"
+			rejectionReason = &defaultReason
+		}
 	default:
 		return nil, 0, fmt.Errorf("geçersiz karar: %s", decision)
 	}
@@ -257,10 +273,10 @@ func (r *RefereeRepository) ReviewSubmission(ctx context.Context, submissionID, 
 		    referee_id = $3,
 		    referee_decision = $4,
 		    referee_note = $5,
-		    rejection_reason = CASE WHEN $2 IN ('rejected', 'irrelevant') THEN $5 ELSE rejection_reason END,
+		    rejection_reason = $6,
 		    updated_at = NOW()
 		WHERE id = $1;
-	`, submissionID, newStatus, refereeID, decision, note)
+	`, submissionID, newStatus, refereeID, decision, note, rejectionReason)
 	if err != nil {
 		return nil, 0, fmt.Errorf("gönderi güncellenemedi: %w", err)
 	}
@@ -272,7 +288,7 @@ func (r *RefereeRepository) ReviewSubmission(ctx context.Context, submissionID, 
 		UPDATE users
 		SET reputation_score = reputation_score + $2, updated_at = NOW()
 		WHERE id = $1
-		RETURNING reputation_score, blacklist_status;
+		RETURNING reputation_score, COALESCE(blacklist_status, 'none');
 	`, currentUserID, scoreDelta).Scan(&newReputation, &currentBlacklistStatus)
 	if err != nil {
 		return nil, 0, fmt.Errorf("kullanıcı puanı güncellenemedi: %w", err)
@@ -323,6 +339,7 @@ func (r *RefereeRepository) ReviewSubmission(ctx context.Context, submissionID, 
 	sub.RefereeID = &refereeID
 	sub.RefereeDecision = &decision
 	sub.RefereeNote = &note
+	sub.RejectionReason = rejectionReason
 
 	return &sub, newReputation, nil
 }

@@ -50,7 +50,9 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	ALTER TABLE users ADD COLUMN IF NOT EXISTS assigned_referee_id UUID REFERENCES users(id) ON DELETE SET NULL;
 
 	UPDATE users SET reputation_score = 50.00 WHERE reputation_score IS NULL;
+	UPDATE users SET blacklist_status = 'none' WHERE blacklist_status IS NULL;
 
+	ALTER TABLE submissions ALTER COLUMN status TYPE VARCHAR(50);
 	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS sign_label VARCHAR(150);
 	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS rejection_reason TEXT;
 	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP;
