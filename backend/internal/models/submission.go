@@ -1,0 +1,34 @@
+package models
+
+import "time"
+
+// SubmissionStatus fotoğraf doğrulama durumunu temsil eder
+type SubmissionStatus string
+
+const (
+	StatusPending  SubmissionStatus = "pending"  // Hakem incelemesi bekliyor
+	StatusApproved SubmissionStatus = "approved" // Hakem tarafından onaylandı
+	StatusRejected SubmissionStatus = "rejected" // Hakem tarafından reddedildi
+	StatusFeedback SubmissionStatus = "feedback" // Hakem düzeltme bildirdi
+)
+
+// Submission veritabanındaki fotoğraf yükleme kaydıdır
+type Submission struct {
+	ID                 string              `json:"id"`
+	UserID             string              `json:"user_id"`
+	SignLabel          string              `json:"sign_label"`
+	ImageURL           string              `json:"image_url"`
+	Status             SubmissionStatus    `json:"status"`
+	AIValidationResult *AIValidationResult `json:"ai_validation_result,omitempty"`
+	RejectionReason    *string             `json:"rejection_reason,omitempty"`
+	CreatedAt          time.Time           `json:"created_at"`
+	UpdatedAt          time.Time           `json:"updated_at"`
+}
+
+// UserStatsResponse kullanıcının yükleme istatistiklerini özetler
+type UserStatsResponse struct {
+	TotalSubmissions int `json:"total_submissions"`
+	ApprovedCount    int `json:"approved_count"`
+	PendingCount     int `json:"pending_count"`
+	RejectedCount    int `json:"rejected_count"`
+}

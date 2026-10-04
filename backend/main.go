@@ -1,0 +1,210 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"isaretle-iletisim/backend/internal/api"
+	"isaretle-iletisim/backend/internal/config"
+	"isaretle-iletisim/backend/internal/database"
+	"isaretle-iletisim/backend/internal/models"
+	"isaretle-iletisim/backend/internal/repository"
+	"isaretle-iletisim/backend/internal/services"
+	"isaretle-iletisim/backend/internal/storage"
+)
+
+func main() {
+	// 1. Yapılandırma ayarlarını (.env) yükle
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatalf("❌ Yapılandırma hatası: %v", err)
+	}
+
+	// 2. Veritabanı bağlantısını kur
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	log.Println("⏳ Supabase PostgreSQL bağlantısı kuruluyor...")
+	dbPool, err := database.Connect(ctx, cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalf("❌ Veritabanı bağlantı hatası: %v", err)
+	}
+	defer dbPool.Close()
+	log.Println("✅ Supabase PostgreSQL bağlantısı başarılı!")
+
+	// 3. Tablo göçlerini (migration) çalıştır
+	if err := database.Migrate(context.Background(), dbPool); err != nil {
+		log.Fatalf("❌ Migration hatası: %v", err)
+	}
+	log.Println("✅ Veritabanı tabloları (users) doğrulandı.")
+
+	// Sabit admin hesaplarını tohumla (seed)
+	if err := database.SeedAdmins(context.Background(), dbPool); err != nil {
+		log.Fatalf("❌ Admin tohumlama hatası: %v", err)
+	}
+
+	// 4. Servisler ve Handler'lar
+	fileStorage, err := storage.NewFileStorage("./uploads")
+	if err != nil {
+		log.Fatalf("❌ Dosya depolama hatası: %v", err)
+	}
+
+	userRepo := repository.NewUserRepository(dbPool)
+	authService := services.NewAuthService(userRepo, cfg.JWTSecret)
+	authHandler := api.NewAuthHandler(authService)
+
+	adminService := services.NewAdminService(userRepo)
+	adminHandler := api.NewAdminHandler(adminService)
+
+	submissionRepo := repository.NewSubmissionRepository(dbPool)
+	aiService := services.NewAIService(cfg.OllamaBaseURL, cfg.OllamaModel)
+	submissionService := services.NewSubmissionService(submissionRepo, fileStorage, aiService)
+	submissionHandler := api.NewSubmissionHandler(submissionService, aiService)
+
+	// 5. HTTP Yönlendirici (ServeMux)
+	mux := http.NewServeMux()
+
+	// Yüklenen fotoğrafları servis eden statik dosya sunucusu
+	mux.Handle("GET /uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir("./uploads"))))
+
+	// Kök endpoint (Tarayıcıdan http://localhost:8000 açıldığında)
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"name":"İşaretle İletişim API","status":"running","db":"connected"}`))
+	})
+
+	// Sağlık kontrolü endpoint'i (http://localhost:8000/api/health)
+	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"ok","db":"connected"}`))
+	})
+
+	// Kimlik Doğrulama Endpoint'leri (Hem /api/auth/... hem de /auth/... desteklenir)
+	mux.HandleFunc("POST /api/auth/register", authHandler.Register)
+	mux.HandleFunc("POST /auth/register", authHandler.Register)
+
+	mux.HandleFunc("POST /api/auth/login", authHandler.Login)
+	mux.HandleFunc("POST /auth/login", authHandler.Login)
+
+	meHandler := api.AuthMiddleware(cfg.JWTSecret, authHandler.Me)
+	mux.HandleFunc("GET /api/auth/me", meHandler)
+	mux.HandleFunc("GET /auth/me", meHandler)
+
+	// Yöneticiye Özel Endpoint'ler (Sadece 'admin' rolü erişebilir)
+	adminOnly := func(handler http.HandlerFunc) http.HandlerFunc {
+		return api.AuthMiddleware(cfg.JWTSecret, api.RequireRole(models.RoleAdmin, handler))
+	}
+
+	mux.HandleFunc("POST /api/admin/referees", adminOnly(adminHandler.CreateReferee))
+	mux.HandleFunc("POST /admin/referees", adminOnly(adminHandler.CreateReferee))
+
+	mux.HandleFunc("GET /api/admin/referees", adminOnly(adminHandler.ListReferees))
+	mux.HandleFunc("GET /admin/referees", adminOnly(adminHandler.ListReferees))
+
+	// Katılımcı Fotoğraf Yükleme ve Takip Endpoint'leri (Oturum zorunlu)
+	authOnly := func(handler http.HandlerFunc) http.HandlerFunc {
+		return api.AuthMiddleware(cfg.JWTSecret, handler)
+	}
+
+	// Yapay Zeka ile Doğrulama (Ollama)
+	mux.HandleFunc("POST /api/submissions/ai-check", authOnly(submissionHandler.AICheck))
+	mux.HandleFunc("POST /submissions/ai-check", authOnly(submissionHandler.AICheck))
+
+	mux.HandleFunc("POST /api/submissions", authOnly(submissionHandler.Upload))
+	mux.HandleFunc("POST /submissions", authOnly(submissionHandler.Upload))
+
+	mux.HandleFunc("GET /api/submissions/my", authOnly(submissionHandler.GetMySubmissions))
+	mux.HandleFunc("GET /submissions/my", authOnly(submissionHandler.GetMySubmissions))
+
+	mux.HandleFunc("GET /api/submissions/stats", authOnly(submissionHandler.GetStats))
+	mux.HandleFunc("GET /submissions/stats", authOnly(submissionHandler.GetStats))
+
+	mux.HandleFunc("POST /api/submissions/{id}/confirm", authOnly(submissionHandler.ConfirmSubmission))
+	mux.HandleFunc("POST /submissions/{id}/confirm", authOnly(submissionHandler.ConfirmSubmission))
+
+	mux.HandleFunc("DELETE /api/submissions/{id}", authOnly(submissionHandler.DeleteSubmission))
+	mux.HandleFunc("DELETE /submissions/{id}", authOnly(submissionHandler.DeleteSubmission))
+
+	// CORS ve URL sonundaki slash (/) işaretini temizleyen ve gelen istekleri loglayan ara yazılım
+	var rootHandler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// CORS Başlıkları
+		origin := r.Header.Get("Origin")
+		if origin != "" {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, Origin, X-Requested-With")
+		} else {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, Origin, X-Requested-With")
+		}
+
+		// Preflight OPTIONS sorgularını anında 204 No Content ile yanıtla
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+
+		if r.URL.Path != "/" && strings.HasSuffix(r.URL.Path, "/") {
+			r.URL.Path = strings.TrimSuffix(r.URL.Path, "/")
+		}
+		log.Printf("📥 Gelen İstek: [%s] %s", r.Method, r.URL.Path)
+		mux.ServeHTTP(w, r)
+	})
+
+	server := &http.Server{
+		Addr:         ":" + cfg.Port,
+		Handler:      rootHandler,
+		ReadTimeout:  120 * time.Second,
+		WriteTimeout: 120 * time.Second,
+		IdleTimeout:  120 * time.Second,
+	}
+
+	// 5. Sunucuyu arka planda dinlemeye al
+	go func() {
+		fmt.Println("====================================================")
+		fmt.Printf("🚀 İşaretle İletişim API Başlatıldı!\n")
+		fmt.Printf("📍 Adres: http://localhost:%s\n", cfg.Port)
+		fmt.Printf("🌍 Ortam: %s\n", cfg.Env)
+		fmt.Println("📋 Rotalar:")
+		fmt.Println("   - GET  /")
+		fmt.Println("   - GET  /api/health")
+		fmt.Println("   - POST /api/auth/register")
+		fmt.Println("   - POST /api/auth/login")
+		fmt.Println("   - GET  /api/auth/me")
+		fmt.Println("   - POST /api/admin/referees (Sadece Admin)")
+		fmt.Println("   - GET  /api/admin/referees (Sadece Admin)")
+		fmt.Println("   - POST /api/submissions (Fotoğraf Yükle)")
+		fmt.Println("   - GET  /api/submissions/my (Yüklemelerim)")
+		fmt.Println("   - GET  /api/submissions/stats (İstatistiklerim)")
+		fmt.Println("====================================================")
+
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("❌ Sunucu başlatma hatası: %v", err)
+		}
+	}()
+
+	// 6. Graceful shutdown (kademeli kapatma)
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
+	<-quit
+
+	log.Println("Sunucu kapatılıyor...")
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer shutdownCancel()
+
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		log.Fatalf("Zorla kapatma: %v", err)
+	}
+	log.Println("Sunucu temiz bir şekilde kapatıldı.")
+}
