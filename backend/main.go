@@ -68,6 +68,10 @@ func main() {
 	submissionService := services.NewSubmissionService(submissionRepo, fileStorage, aiService)
 	submissionHandler := api.NewSubmissionHandler(submissionService, aiService)
 
+	refereeRepo := repository.NewRefereeRepository(dbPool)
+	refereeService := services.NewRefereeService(refereeRepo)
+	refereeHandler := api.NewRefereeHandler(refereeService)
+
 	// 5. HTTP Yönlendirici (ServeMux)
 	mux := http.NewServeMux()
 
@@ -109,6 +113,36 @@ func main() {
 
 	mux.HandleFunc("GET /api/admin/referees", adminOnly(adminHandler.ListReferees))
 	mux.HandleFunc("GET /admin/referees", adminOnly(adminHandler.ListReferees))
+
+	// Hakem ve Yöneticiye Özel Endpoint'ler (Hakem veya Admin erişebilir)
+	refereeOrAdmin := func(handler http.HandlerFunc) http.HandlerFunc {
+		return api.AuthMiddleware(cfg.JWTSecret, api.RequireAnyRole(handler, models.RoleReferee, models.RoleAdmin))
+	}
+
+	// Hakem Değerlendirme, Kullanıcı Havuzu ve Kara Liste Oylama Rotaları
+	mux.HandleFunc("GET /api/referee/batches", refereeOrAdmin(refereeHandler.GetPendingBatches))
+	mux.HandleFunc("GET /referee/batches", refereeOrAdmin(refereeHandler.GetPendingBatches))
+
+	mux.HandleFunc("POST /api/referee/batches/{userId}/claim", refereeOrAdmin(refereeHandler.ClaimBatch))
+	mux.HandleFunc("POST /referee/batches/{userId}/claim", refereeOrAdmin(refereeHandler.ClaimBatch))
+
+	mux.HandleFunc("POST /api/referee/batches/{userId}/release", refereeOrAdmin(refereeHandler.ReleaseBatch))
+	mux.HandleFunc("POST /referee/batches/{userId}/release", refereeOrAdmin(refereeHandler.ReleaseBatch))
+
+	mux.HandleFunc("GET /api/referee/batches/{userId}/submissions", refereeOrAdmin(refereeHandler.GetBatchSubmissions))
+	mux.HandleFunc("GET /referee/batches/{userId}/submissions", refereeOrAdmin(refereeHandler.GetBatchSubmissions))
+
+	mux.HandleFunc("POST /api/referee/submissions/{id}/review", refereeOrAdmin(refereeHandler.ReviewSubmission))
+	mux.HandleFunc("POST /referee/submissions/{id}/review", refereeOrAdmin(refereeHandler.ReviewSubmission))
+
+	mux.HandleFunc("POST /api/referee/users/{userId}/spam", refereeOrAdmin(refereeHandler.FlagUserAsSpam))
+	mux.HandleFunc("POST /referee/users/{userId}/spam", refereeOrAdmin(refereeHandler.FlagUserAsSpam))
+
+	mux.HandleFunc("GET /api/referee/blacklist", refereeOrAdmin(refereeHandler.GetBlacklistedUsers))
+	mux.HandleFunc("GET /referee/blacklist", refereeOrAdmin(refereeHandler.GetBlacklistedUsers))
+
+	mux.HandleFunc("POST /api/referee/blacklist/{userId}/vote", refereeOrAdmin(refereeHandler.VoteBlacklist))
+	mux.HandleFunc("POST /referee/blacklist/{userId}/vote", refereeOrAdmin(refereeHandler.VoteBlacklist))
 
 	// Katılımcı Fotoğraf Yükleme ve Takip Endpoint'leri (Oturum zorunlu)
 	authOnly := func(handler http.HandlerFunc) http.HandlerFunc {

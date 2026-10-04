@@ -16,10 +16,30 @@ func RequireRole(requiredRole models.UserRole, next http.HandlerFunc) http.Handl
 		}
 
 		if claims.Role != requiredRole {
-			writeError(w, http.StatusForbidden, "Bu işlemi yapmaya yetkiniz yok (Yalnızca yöneticiler erişebilir).")
+			writeError(w, http.StatusForbidden, "Bu işlemi yapmaya yetkiniz yok.")
 			return
 		}
 
 		next(w, r)
+	}
+}
+
+// RequireAnyRole kullanıcının belirtilen rollerden en az birine sahip olmasını doğrular
+func RequireAnyRole(next http.HandlerFunc, allowedRoles ...models.UserRole) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		claims := GetUserClaimsFromContext(r.Context())
+		if claims == nil {
+			writeError(w, http.StatusUnauthorized, "Oturum bilgisi bulunamadı.")
+			return
+		}
+
+		for _, role := range allowedRoles {
+			if claims.Role == role {
+				next(w, r)
+				return
+			}
+		}
+
+		writeError(w, http.StatusForbidden, "Bu işlemi yapmaya yetkiniz yok.")
 	}
 }

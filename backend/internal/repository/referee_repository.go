@@ -1,0 +1,534 @@
+package repository
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"isaretle-iletisim/backend/internal/models"
+)
+
+// RefereeRepository hakem değerlendirmeleri, kullanıcı havuzu ve kara liste oylama sorgularını yönetir
+type RefereeRepository struct {
+	pool *pgxpool.Pool
+}
+
+// NewRefereeRepository yeni bir RefereeRepository örneği oluşturur
+func NewRefereeRepository(pool *pgxpool.Pool) *RefereeRepository {
+	return &RefereeRepository{pool: pool}
+}
+
+// GetPendingContributorBatches incelenmeyi bekleyen fotoğrafı olan kullanıcıları listeler
+func (r *RefereeRepository) GetPendingContributorBatches(ctx context.Context, currentRefereeID string) ([]models.ContributorBatchResponse, error) {
+	query := `
+	SELECT 
+		u.id AS user_id,
+		u.full_name,
+		u.email,
+		COALESCE(u.reputation_score, 50.00) AS reputation_score,
+		COALESCE(u.blacklist_status, 'none') AS blacklist_status,
+		COUNT(s.id) AS pending_count,
+		u.assigned_referee_id::text,
+		ref.full_name AS assigned_referee_name,
+		(u.assigned_referee_id = $1) AS is_locked_to_me,
+		MIN(s.created_at) AS oldest_submission
+	FROM users u
+	INNER JOIN submissions s ON s.user_id = u.id
+	LEFT JOIN users ref ON ref.id = u.assigned_referee_id
+	WHERE s.status = 'pending'
+	  AND s.ai_validation_result IS NOT NULL
+	  AND (
+		  (s.ai_validation_result->>'passed')::boolean = true 
+		  OR (s.ai_validation_result->>'user_confirmed')::boolean = true
+	  )
+	  AND u.blacklist_status != 'banned'
+	GROUP BY u.id, u.full_name, u.email, u.reputation_score, u.blacklist_status, u.assigned_referee_id, ref.full_name
+	ORDER BY is_locked_to_me DESC, pending_count DESC, oldest_submission ASC;
+	`
+
+	rows, err := r.pool.Query(ctx, query, currentRefereeID)
+	if err != nil {
+		return nil, fmt.Errorf("kullanıcı havuzu sorgulanamadı: %w", err)
+	}
+	defer rows.Close()
+
+	var batches []models.ContributorBatchResponse
+	for rows.Next() {
+		var b models.ContributorBatchResponse
+		var assignedRefID *string
+		var assignedRefName *string
+		var oldestSub time.Time
+
+		if err := rows.Scan(
+			&b.UserID,
+			&b.FullName,
+			&b.Email,
+			&b.ReputationScore,
+			&b.BlacklistStatus,
+			&b.PendingSubmissionsCount,
+			&assignedRefID,
+			&assignedRefName,
+			&b.IsLockedToMe,
+			&oldestSub,
+		); err != nil {
+			return nil, fmt.Errorf("satır okuma hatası: %w", err)
+		}
+
+		b.AssignedRefereeID = assignedRefID
+		b.AssignedRefereeName = assignedRefName
+		b.CreatedAt = oldestSub
+		batches = append(batches, b)
+	}
+
+	return batches, rows.Err()
+}
+
+// ClaimContributorBatch bir kullanıcının tüm bekleyen fotoğraflarını bir hakeme rezerve eder
+func (r *RefereeRepository) ClaimContributorBatch(ctx context.Context, contributorID, refereeID string) error {
+	query := `
+	UPDATE users
+	SET assigned_referee_id = $2, updated_at = NOW()
+	WHERE id = $1
+	  AND (assigned_referee_id IS NULL OR assigned_referee_id = $2);
+	`
+	cmdTag, err := r.pool.Exec(ctx, query, contributorID, refereeID)
+	if err != nil {
+		return fmt.Errorf("kullanıcı kilitlenemedi: %w", err)
+	}
+	if cmdTag.RowsAffected() == 0 {
+		return errors.New("bu kullanıcının fotoğrafları şu anda başka bir hakem tarafından inceleniyor")
+	}
+	return nil
+}
+
+// ReleaseContributorBatch hakemin incelemeyi bırakması durumunda kilidi kaldırır
+func (r *RefereeRepository) ReleaseContributorBatch(ctx context.Context, contributorID, refereeID string) error {
+	query := `
+	UPDATE users
+	SET assigned_referee_id = NULL, updated_at = NOW()
+	WHERE id = $1 AND assigned_referee_id = $2;
+	`
+	_, err := r.pool.Exec(ctx, query, contributorID, refereeID)
+	return err
+}
+
+// GetContributorSubmissionsForReview bir kullanıcının hakem onayındaki fotoğraflarını ve kullanıcı detayını getirir
+func (r *RefereeRepository) GetContributorSubmissionsForReview(ctx context.Context, contributorID string) (*models.User, []models.Submission, error) {
+	// 1. Kullanıcıyı getir
+	userQuery := `
+	SELECT id, email, full_name, role, is_active, COALESCE(reputation_score, 50.00), COALESCE(blacklist_status, 'none'), blacklisted_reason, assigned_referee_id::text, created_at, updated_at
+	FROM users
+	WHERE id = $1;
+	`
+	var u models.User
+	var assignedRef *string
+	err := r.pool.QueryRow(ctx, userQuery, contributorID).Scan(
+		&u.ID,
+		&u.Email,
+		&u.FullName,
+		&u.Role,
+		&u.IsActive,
+		&u.ReputationScore,
+		&u.BlacklistStatus,
+		&u.BlacklistedReason,
+		&assignedRef,
+		&u.CreatedAt,
+		&u.UpdatedAt,
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("kullanıcı bulunamadı: %w", err)
+	}
+	u.AssignedRefereeID = assignedRef
+
+	// 2. Hakeme gidecek fotoğrafları getir
+	subQuery := `
+	SELECT id, user_id, COALESCE(sign_label, ''), image_url, status::text, rejection_reason, ai_validation_result, created_at, COALESCE(updated_at, created_at), referee_id, referee_decision, referee_note
+	FROM submissions
+	WHERE user_id = $1
+	  AND status = 'pending'
+	  AND ai_validation_result IS NOT NULL
+	  AND (
+		  (ai_validation_result->>'passed')::boolean = true 
+		  OR (ai_validation_result->>'user_confirmed')::boolean = true
+	  )
+	ORDER BY created_at ASC;
+	`
+	rows, err := r.pool.Query(ctx, subQuery, contributorID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("gönderiler getirilemedi: %w", err)
+	}
+	defer rows.Close()
+
+	var subs []models.Submission
+	for rows.Next() {
+		var s models.Submission
+		var statusStr string
+		var aiJSON []byte
+		if err := rows.Scan(
+			&s.ID,
+			&s.UserID,
+			&s.SignLabel,
+			&s.ImageURL,
+			&statusStr,
+			&s.RejectionReason,
+			&aiJSON,
+			&s.CreatedAt,
+			&s.UpdatedAt,
+			&s.RefereeID,
+			&s.RefereeDecision,
+			&s.RefereeNote,
+		); err != nil {
+			return nil, nil, fmt.Errorf("gönderi okunamadı: %w", err)
+		}
+		s.Status = models.SubmissionStatus(statusStr)
+		if len(aiJSON) > 0 {
+			var aiRes models.AIValidationResult
+			if err := json.Unmarshal(aiJSON, &aiRes); err == nil {
+				s.AIValidationResult = &aiRes
+			}
+		}
+		subs = append(subs, s)
+	}
+
+	return &u, subs, rows.Err()
+}
+
+// ReviewSubmission hakemin fotoğrafı onaylamasını, reddetmesini veya alakasız olarak işaretlemesini işler
+func (r *RefereeRepository) ReviewSubmission(ctx context.Context, submissionID, refereeID, decision, note string) (*models.Submission, float64, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer tx.Rollback(ctx)
+
+	// 1. Gönderiyi getir
+	var sub models.Submission
+	var statusStr string
+	var aiJSON []byte
+	var currentUserID string
+	err = tx.QueryRow(ctx, `
+		SELECT id, user_id, COALESCE(sign_label, ''), image_url, status::text, rejection_reason, ai_validation_result, created_at, COALESCE(updated_at, created_at)
+		FROM submissions
+		WHERE id = $1
+		FOR UPDATE;
+	`, submissionID).Scan(
+		&sub.ID,
+		&currentUserID,
+		&sub.SignLabel,
+		&sub.ImageURL,
+		&statusStr,
+		&sub.RejectionReason,
+		&aiJSON,
+		&sub.CreatedAt,
+		&sub.UpdatedAt,
+	)
+	if err != nil {
+		return nil, 0, fmt.Errorf("gönderi bulunamadı: %w", err)
+	}
+	sub.UserID = currentUserID
+	sub.Status = models.SubmissionStatus(statusStr)
+
+	// 2. Karar kuralları ve puanlama
+	var newStatus string
+	var scoreDelta float64
+
+	switch decision {
+	case "approved":
+		newStatus = "approved"
+		scoreDelta = 0.25
+	case "rejected":
+		newStatus = "rejected"
+		scoreDelta = 0.00
+	case "irrelevant":
+		newStatus = "irrelevant"
+		scoreDelta = -10.00
+	default:
+		return nil, 0, fmt.Errorf("geçersiz karar: %s", decision)
+	}
+
+	// 3. Gönderiyi güncelle
+	_, err = tx.Exec(ctx, `
+		UPDATE submissions
+		SET status = $2,
+		    referee_id = $3,
+		    referee_decision = $4,
+		    referee_note = $5,
+		    rejection_reason = CASE WHEN $2 IN ('rejected', 'irrelevant') THEN $5 ELSE rejection_reason END,
+		    updated_at = NOW()
+		WHERE id = $1;
+	`, submissionID, newStatus, refereeID, decision, note)
+	if err != nil {
+		return nil, 0, fmt.Errorf("gönderi güncellenemedi: %w", err)
+	}
+
+	// 4. Kullanıcının puanını güncelle
+	var newReputation float64
+	var currentBlacklistStatus string
+	err = tx.QueryRow(ctx, `
+		UPDATE users
+		SET reputation_score = reputation_score + $2, updated_at = NOW()
+		WHERE id = $1
+		RETURNING reputation_score, blacklist_status;
+	`, currentUserID, scoreDelta).Scan(&newReputation, &currentBlacklistStatus)
+	if err != nil {
+		return nil, 0, fmt.Errorf("kullanıcı puanı güncellenemedi: %w", err)
+	}
+
+	// 5. Kredi puanı 0 altına düştüyse otomatik kara listeye al
+	if newReputation < 0 && currentBlacklistStatus == "none" {
+		reason := fmt.Sprintf("Düşük kredi notu (%.2f puan - 0 puanın altına düştü)", newReputation)
+		_, err = tx.Exec(ctx, `
+			UPDATE users
+			SET blacklist_status = 'in_review',
+			    blacklisted_reason = $2,
+			    updated_at = NOW()
+			WHERE id = $1;
+		`, currentUserID, reason)
+		if err != nil {
+			return nil, 0, fmt.Errorf("kara listeye aktarılamadı: %w", err)
+		}
+	}
+
+	// 6. Kullanıcının kalan incelenecek fotoğrafı var mı kontrol et
+	var remainingPending int
+	err = tx.QueryRow(ctx, `
+		SELECT COUNT(*)
+		FROM submissions
+		WHERE user_id = $1
+		  AND status = 'pending'
+		  AND ai_validation_result IS NOT NULL
+		  AND (
+			  (ai_validation_result->>'passed')::boolean = true 
+			  OR (ai_validation_result->>'user_confirmed')::boolean = true
+		  );
+	`, currentUserID).Scan(&remainingPending)
+	if err != nil {
+		return nil, 0, fmt.Errorf("kalan fotoğraf kontrolü yapılamadı: %w", err)
+	}
+
+	// Eğer tüm fotoğraflar incelendiyse kullanıcının kilidini kaldır
+	if remainingPending == 0 {
+		_, _ = tx.Exec(ctx, `UPDATE users SET assigned_referee_id = NULL WHERE id = $1;`, currentUserID)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, 0, err
+	}
+
+	sub.Status = models.SubmissionStatus(newStatus)
+	sub.RefereeID = &refereeID
+	sub.RefereeDecision = &decision
+	sub.RefereeNote = &note
+
+	return &sub, newReputation, nil
+}
+
+// FlagUserAsSpam hakemin bir kullanıcıyı doğrudan spama sevk etmesini sağlar
+func (r *RefereeRepository) FlagUserAsSpam(ctx context.Context, contributorID, refereeID, reason string) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	// Kullanıcıyı kara liste incelemesine al
+	_, err = tx.Exec(ctx, `
+		UPDATE users
+		SET blacklist_status = 'in_review',
+		    blacklisted_reason = $2,
+		    updated_at = NOW()
+		WHERE id = $1;
+	`, contributorID, reason)
+	if err != nil {
+		return fmt.Errorf("kullanıcı kara listeye alınamadı: %w", err)
+	}
+
+	// Hakemin kendi ban oyunu kaydet
+	_, err = tx.Exec(ctx, `
+		INSERT INTO blacklist_votes (user_id, referee_id, vote, reason, created_at)
+		VALUES ($1, $2, 'ban', $3, NOW())
+		ON CONFLICT (user_id, referee_id)
+		DO UPDATE SET vote = 'ban', reason = $3, created_at = NOW();
+	`, contributorID, refereeID, reason)
+	if err != nil {
+		return fmt.Errorf("hakem oyu kaydedilemedi: %w", err)
+	}
+
+	// Eşik kontrolü yap
+	if err := r.checkBlacklistConsensus(ctx, tx, contributorID); err != nil {
+		return err
+	}
+
+	return tx.Commit(ctx)
+}
+
+// GetBlacklistedUsers oylaması devam eden kara liste kullanıcılarını listeler
+func (r *RefereeRepository) GetBlacklistedUsers(ctx context.Context, currentRefereeID string) ([]models.BlacklistUserResponse, error) {
+	// Toplam aktif hakem sayısını bul
+	var totalReferees int
+	err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE role = 'referee' AND is_active = true;`).Scan(&totalReferees)
+	if err != nil || totalReferees == 0 {
+		totalReferees = 1
+	}
+
+	query := `
+	SELECT 
+		u.id AS user_id,
+		u.full_name,
+		u.email,
+		COALESCE(u.reputation_score, 50.00) AS reputation_score,
+		u.blacklist_status,
+		COALESCE(u.blacklisted_reason, '') AS blacklisted_reason,
+		COUNT(v.id) FILTER (WHERE v.vote = 'ban') AS ban_votes,
+		COUNT(v.id) FILTER (WHERE v.vote = 'forgive') AS forgive_votes,
+		(SELECT vote FROM blacklist_votes WHERE user_id = u.id AND referee_id = $1) AS my_vote
+	FROM users u
+	LEFT JOIN blacklist_votes v ON v.user_id = u.id
+	WHERE u.blacklist_status = 'in_review'
+	GROUP BY u.id, u.full_name, u.email, u.reputation_score, u.blacklist_status, u.blacklisted_reason
+	ORDER BY ban_votes DESC, u.updated_at DESC;
+	`
+
+	rows, err := r.pool.Query(ctx, query, currentRefereeID)
+	if err != nil {
+		return nil, fmt.Errorf("kara liste kullanıcıları sorgulanamadı: %w", err)
+	}
+	defer rows.Close()
+
+	var list []models.BlacklistUserResponse
+	for rows.Next() {
+		var item models.BlacklistUserResponse
+		var myVote *string
+		if err := rows.Scan(
+			&item.UserID,
+			&item.FullName,
+			&item.Email,
+			&item.ReputationScore,
+			&item.BlacklistStatus,
+			&item.BlacklistedReason,
+			&item.BanVotesCount,
+			&item.ForgiveVotesCount,
+			&myVote,
+		); err != nil {
+			return nil, fmt.Errorf("satır okunamadı: %w", err)
+		}
+		item.TotalRefereesCount = totalReferees
+		item.CurrentUserVote = myVote
+
+		// Kullanıcının örnek fotoğraflarını çek (en son 6 adet)
+		subRows, err := r.pool.Query(ctx, `
+			SELECT id, user_id, COALESCE(sign_label, ''), image_url, status::text, rejection_reason, created_at, COALESCE(updated_at, created_at)
+			FROM submissions
+			WHERE user_id = $1
+			ORDER BY created_at DESC
+			LIMIT 6;
+		`, item.UserID)
+		if err == nil {
+			var sampleSubs []models.Submission
+			for subRows.Next() {
+				var s models.Submission
+				var sStatus string
+				if err := subRows.Scan(&s.ID, &s.UserID, &s.SignLabel, &s.ImageURL, &sStatus, &s.RejectionReason, &s.CreatedAt, &s.UpdatedAt); err == nil {
+					s.Status = models.SubmissionStatus(sStatus)
+					sampleSubs = append(sampleSubs, s)
+				}
+			}
+			subRows.Close()
+			item.Submissions = sampleSubs
+		}
+
+		list = append(list, item)
+	}
+
+	return list, rows.Err()
+}
+
+// VoteBlacklist bir hakemin kara liste kullanıcısına oy vermesini kaydeder ve karar oranını değerlendirir
+func (r *RefereeRepository) VoteBlacklist(ctx context.Context, contributorID, refereeID, vote, reason string) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	// Oyu kaydet veya güncelle
+	_, err = tx.Exec(ctx, `
+		INSERT INTO blacklist_votes (user_id, referee_id, vote, reason, created_at)
+		VALUES ($1, $2, $3, $4, NOW())
+		ON CONFLICT (user_id, referee_id)
+		DO UPDATE SET vote = $3, reason = $4, created_at = NOW();
+	`, contributorID, refereeID, vote, reason)
+	if err != nil {
+		return fmt.Errorf("oy kaydedilemedi: %w", err)
+	}
+
+	// Eşik kontrolü yap
+	if err := r.checkBlacklistConsensus(ctx, tx, contributorID); err != nil {
+		return err
+	}
+
+	return tx.Commit(ctx)
+}
+
+// checkBlacklistConsensus oy oranını kontrol eder ve çoğunluk sağlandıysa kullanıcıyı banlar veya affeder
+func (r *RefereeRepository) checkBlacklistConsensus(ctx context.Context, tx pgx.Tx, contributorID string) error {
+	var totalReferees int
+	err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE role = 'referee' AND is_active = true;`).Scan(&totalReferees)
+	if err != nil || totalReferees == 0 {
+		totalReferees = 1
+	}
+
+	var banVotes, forgiveVotes int
+	err = tx.QueryRow(ctx, `
+		SELECT 
+			COUNT(*) FILTER (WHERE vote = 'ban'),
+			COUNT(*) FILTER (WHERE vote = 'forgive')
+		FROM blacklist_votes
+		WHERE user_id = $1;
+	`, contributorID).Scan(&banVotes, &forgiveVotes)
+	if err != nil {
+		return fmt.Errorf("oylar sayılamadı: %w", err)
+	}
+
+	// Çoğunluk kuralı: Hakem sayısının %50'sinden fazlası ban veya af isterse
+	threshold := totalReferees / 2
+	if totalReferees == 1 {
+		threshold = 0
+	}
+
+	if banVotes > threshold {
+		// Sistemden at (Banla)
+		_, err = tx.Exec(ctx, `
+			UPDATE users
+			SET blacklist_status = 'banned',
+			    is_active = false,
+			    assigned_referee_id = NULL,
+			    updated_at = NOW()
+			WHERE id = $1;
+		`, contributorID)
+		if err != nil {
+			return fmt.Errorf("kullanıcı banlanamadı: %w", err)
+		}
+	} else if forgiveVotes > threshold {
+		// Affet: Puanı tekrar 50.00'ye getir, kara listeyi temizle
+		_, err = tx.Exec(ctx, `
+			UPDATE users
+			SET blacklist_status = 'none',
+			    reputation_score = 50.00,
+			    blacklisted_reason = NULL,
+			    updated_at = NOW()
+			WHERE id = $1;
+		`, contributorID)
+		if err != nil {
+			return fmt.Errorf("kullanıcı affedilemedi: %w", err)
+		}
+		// Oyları temizle
+		_, _ = tx.Exec(ctx, `DELETE FROM blacklist_votes WHERE user_id = $1;`, contributorID)
+	}
+
+	return nil
+}

@@ -46,7 +46,7 @@ func (r *SubmissionRepository) CreateSubmission(ctx context.Context, sub *models
 // GetSubmissionsByUserID kullanıcının yüklediği fotoğrafları listeler
 func (r *SubmissionRepository) GetSubmissionsByUserID(ctx context.Context, userID string) ([]models.Submission, error) {
 	query := `
-	SELECT id, user_id, COALESCE(sign_label, ''), image_url, status::text, rejection_reason, ai_validation_result, created_at, COALESCE(updated_at, created_at)
+	SELECT id, user_id, COALESCE(sign_label, ''), image_url, status::text, rejection_reason, ai_validation_result, created_at, COALESCE(updated_at, created_at), referee_id, referee_decision, referee_note
 	FROM submissions
 	WHERE user_id = $1
 	ORDER BY created_at DESC;
@@ -73,6 +73,9 @@ func (r *SubmissionRepository) GetSubmissionsByUserID(ctx context.Context, userI
 			&aiJSON,
 			&s.CreatedAt,
 			&s.UpdatedAt,
+			&s.RefereeID,
+			&s.RefereeDecision,
+			&s.RefereeNote,
 		); err != nil {
 			return nil, fmt.Errorf("yükleme kaydı okunamadı: %w", err)
 		}
@@ -89,16 +92,20 @@ func (r *SubmissionRepository) GetSubmissionsByUserID(ctx context.Context, userI
 	return list, rows.Err()
 }
 
-// GetUserStats kullanıcının yükleme istatistiklerini hesaplar
+// GetUserStats kullanıcının yükleme istatistiklerini ve kredi puanını hesaplar
 func (r *SubmissionRepository) GetUserStats(ctx context.Context, userID string) (*models.UserStatsResponse, error) {
 	query := `
 	SELECT 
-		COUNT(*) AS total,
-		COUNT(*) FILTER (WHERE status::text = 'approved') AS approved,
-		COUNT(*) FILTER (WHERE status::text IN ('pending', 'pending_ai', 'pending_review')) AS pending,
-		COUNT(*) FILTER (WHERE status::text IN ('rejected', 'feedback')) AS rejected
-	FROM submissions
-	WHERE user_id = $1;
+		COUNT(s.id) AS total,
+		COUNT(s.id) FILTER (WHERE s.status::text = 'approved') AS approved,
+		COUNT(s.id) FILTER (WHERE s.status::text IN ('pending', 'pending_ai', 'pending_review')) AS pending,
+		COUNT(s.id) FILTER (WHERE s.status::text IN ('rejected', 'feedback', 'irrelevant')) AS rejected,
+		COALESCE(u.reputation_score, 50.00),
+		COALESCE(u.blacklist_status, 'none')
+	FROM users u
+	LEFT JOIN submissions s ON s.user_id = u.id
+	WHERE u.id = $1
+	GROUP BY u.id, u.reputation_score, u.blacklist_status;
 	`
 
 	stats := &models.UserStatsResponse{}
@@ -107,6 +114,8 @@ func (r *SubmissionRepository) GetUserStats(ctx context.Context, userID string) 
 		&stats.ApprovedCount,
 		&stats.PendingCount,
 		&stats.RejectedCount,
+		&stats.ReputationScore,
+		&stats.BlacklistStatus,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("kullanıcı istatistikleri alınamadı: %w", err)
@@ -134,7 +143,7 @@ func (r *SubmissionRepository) UpdateAIValidationResult(ctx context.Context, id 
 // GetSubmissionByID tek bir gönderiyi ID ile getirir
 func (r *SubmissionRepository) GetSubmissionByID(ctx context.Context, id string) (*models.Submission, error) {
 	query := `
-	SELECT id, user_id, COALESCE(sign_label, ''), image_url, status::text, rejection_reason, ai_validation_result, created_at, COALESCE(updated_at, created_at)
+	SELECT id, user_id, COALESCE(sign_label, ''), image_url, status::text, rejection_reason, ai_validation_result, created_at, COALESCE(updated_at, created_at), referee_id, referee_decision, referee_note
 	FROM submissions
 	WHERE id = $1;
 	`
@@ -151,6 +160,9 @@ func (r *SubmissionRepository) GetSubmissionByID(ctx context.Context, id string)
 		&aiJSON,
 		&s.CreatedAt,
 		&s.UpdatedAt,
+		&s.RefereeID,
+		&s.RefereeDecision,
+		&s.RefereeNote,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("gönderi bulunamadı: %w", err)

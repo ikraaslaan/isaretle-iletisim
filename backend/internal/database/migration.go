@@ -44,13 +44,36 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	);
 
 	-- Mevcut tablolar için sütun güvenceleri
+	ALTER TABLE users ADD COLUMN IF NOT EXISTS reputation_score NUMERIC(6,2) NOT NULL DEFAULT 50.00;
+	ALTER TABLE users ADD COLUMN IF NOT EXISTS blacklist_status VARCHAR(50) NOT NULL DEFAULT 'none';
+	ALTER TABLE users ADD COLUMN IF NOT EXISTS blacklisted_reason TEXT;
+	ALTER TABLE users ADD COLUMN IF NOT EXISTS assigned_referee_id UUID REFERENCES users(id) ON DELETE SET NULL;
+
+	UPDATE users SET reputation_score = 50.00 WHERE reputation_score IS NULL;
+
 	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS sign_label VARCHAR(150);
 	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS rejection_reason TEXT;
 	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP;
+	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS referee_id UUID REFERENCES users(id) ON DELETE SET NULL;
+	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS referee_decision VARCHAR(50);
+	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS referee_note TEXT;
 	ALTER TABLE submissions ALTER COLUMN sign_id DROP NOT NULL;
 
+	CREATE TABLE IF NOT EXISTS blacklist_votes (
+		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+		user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		referee_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		vote VARCHAR(20) NOT NULL,
+		reason TEXT,
+		created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE(user_id, referee_id)
+	);
+
+	CREATE INDEX IF NOT EXISTS idx_users_assigned_referee ON users(assigned_referee_id);
 	CREATE INDEX IF NOT EXISTS idx_submissions_user_id ON submissions(user_id);
 	CREATE INDEX IF NOT EXISTS idx_submissions_status ON submissions(status);
+	CREATE INDEX IF NOT EXISTS idx_submissions_referee ON submissions(referee_id);
+	CREATE INDEX IF NOT EXISTS idx_blacklist_votes_user ON blacklist_votes(user_id);
 	`
 
 	_, err := pool.Exec(ctx, query)
