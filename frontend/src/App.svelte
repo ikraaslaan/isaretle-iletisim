@@ -7,6 +7,7 @@
   import UserStats from './components/UserStats.svelte';
   import UserUpload from './components/UserUpload.svelte';
   import UserSubmissionsTable from './components/UserSubmissionsTable.svelte';
+  import RefereeDashboard from './components/RefereeDashboard.svelte';
   import { user } from './stores/auth.js';
 
   let activeTab = 'login'; // 'login' veya 'register'
@@ -59,9 +60,13 @@
         <UserStats bind:this={statsComponent} bind:pendingCount />
         <UserUpload {pendingCount} on:uploaded={handleUploadSuccess} />
         <UserSubmissionsTable bind:this={tableComponent} on:changed={handleUploadSuccess} />
+      {:else if $user.role === 'referee'}
+        <!-- Hakem Paneli -->
+        <RefereeDashboard />
       {:else if $user.role === 'admin'}
-        <!-- Admin Yönetim Paneli -->
+        <!-- Admin Yönetim Paneli ve Hakem Denetleme -->
         <AdminReferees />
+        <RefereeDashboard />
       {/if}
 
       <!-- Profil ve Oturum Bilgileri -->

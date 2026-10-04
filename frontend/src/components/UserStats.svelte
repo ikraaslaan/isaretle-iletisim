@@ -9,6 +9,8 @@
     approved_count: 0,
     pending_count: 0,
     rejected_count: 0,
+    reputation_score: 50.00,
+    blacklist_status: 'none',
   };
   let loading = false;
   let error = '';
@@ -19,7 +21,11 @@
     try {
       const data = await getUserStats();
       if (data) {
-        stats = data;
+        stats = {
+          ...stats,
+          ...data,
+          reputation_score: data.reputation_score !== undefined ? data.reputation_score : 50.00,
+        };
         pendingCount = data.pending_count;
       }
     } catch (err) {
@@ -35,6 +41,20 @@
 </script>
 
 <div class="stats-container">
+  <!-- Kredi Notu (İtibar Puanı) -->
+  <div class="stat-card reputation {stats.reputation_score >= 50 ? 'good' : stats.reputation_score > 0 ? 'warning' : 'danger'}">
+    <div class="icon">⭐</div>
+    <div class="content">
+      <div class="label-row">
+        <span class="label">Kredi Notu</span>
+        {#if stats.blacklist_status === 'in_review'}
+          <span class="blacklist-badge">🚨 Oylamada</span>
+        {/if}
+      </div>
+      <span class="value">{loading ? '...' : stats.reputation_score.toFixed(2)}</span>
+    </div>
+  </div>
+
   <div class="stat-card total">
     <div class="icon">📸</div>
     <div class="content">
@@ -125,6 +145,38 @@
 
   .stat-card.rejected .icon {
     background: #fef2f2;
+  }
+
+  .stat-card.reputation .icon {
+    background: #fef3c7;
+  }
+
+  .stat-card.reputation.good .value {
+    color: #059669;
+  }
+
+  .stat-card.reputation.warning .value {
+    color: #d97706;
+  }
+
+  .stat-card.reputation.danger .value {
+    color: #dc2626;
+  }
+
+  .label-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .blacklist-badge {
+    background: #fee2e2;
+    color: #b91c1c;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 6px;
+    border: 1px solid #fca5a5;
   }
 
   .content {

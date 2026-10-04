@@ -129,3 +129,62 @@ export function deleteSubmission(id) {
     method: 'DELETE',
   });
 }
+
+// 11. Hakem - İncelenmeyi Bekleyen Kullanıcı Paketleri (Referee Batches)
+export function getRefereeBatches() {
+  return request('/referee/batches', {
+    method: 'GET',
+  });
+}
+
+// 12. Hakem - Kullanıcı Paketini Üzerine Kilitle (Claim Batch)
+export function claimRefereeBatch(userId) {
+  return request(`/referee/batches/${userId}/claim`, {
+    method: 'POST',
+  });
+}
+
+// 13. Hakem - Kullanıcı Paketini Havuza Bırak (Release Batch)
+export function releaseRefereeBatch(userId) {
+  return request(`/referee/batches/${userId}/release`, {
+    method: 'POST',
+  });
+}
+
+// 14. Hakem - Kullanıcının İncelenecek Fotoğraflarını Getir (Batch Submissions)
+export function getRefereeBatchSubmissions(userId) {
+  return request(`/referee/batches/${userId}/submissions`, {
+    method: 'GET',
+  });
+}
+
+// 15. Hakem - Fotoğrafa Karar Ver (Review Submission: approved / rejected / irrelevant)
+export function reviewSubmissionByReferee(id, decision, note = '') {
+  return request(`/referee/submissions/${id}/review`, {
+    method: 'POST',
+    body: JSON.stringify({ decision, note }),
+  });
+}
+
+// 16. Hakem - Kullanıcıyı Doğrudan Spama Sevk Et (Flag User As Spam)
+export function flagUserAsSpam(userId, reason) {
+  return request(`/referee/users/${userId}/spam`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+}
+
+// 17. Hakem - Kara Listedeki Kullanıcıları Listele (Get Blacklisted Users)
+export function getBlacklistedUsers() {
+  return request('/referee/blacklist', {
+    method: 'GET',
+  });
+}
+
+// 18. Hakem - Kara Liste Kullanıcısına Oy Ver (Vote: ban / forgive)
+export function voteBlacklistUser(userId, vote, reason = '') {
+  return request(`/referee/blacklist/${userId}/vote`, {
+    method: 'POST',
+    body: JSON.stringify({ vote, reason }),
+  });
+}
