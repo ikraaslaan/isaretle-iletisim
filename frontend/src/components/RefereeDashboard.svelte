@@ -385,23 +385,6 @@
                 <h1 class="sign-title">{sub.sign_label}</h1>
               </div>
 
-              <!-- Yerel Vision LLM Tespiti -->
-              {#if sub.ai_validation_result}
-                <div class="ai-insight-box">
-                  <div class="ai-box-header">
-                    <span>🤖 Yapay Zeka (Ollama) Ön İncelemesi</span>
-                    <span class="ai-pill {sub.ai_validation_result.confidence >= 70 ? 'pass' : 'warn'}">
-                      %{sub.ai_validation_result.confidence} Kalite
-                    </span>
-                  </div>
-                  <p class="ai-reason">{sub.ai_validation_result.reasoning || 'Ön analiz mevcut.'}</p>
-                  {#if sub.ai_validation_result.issues && sub.ai_validation_result.issues !== 'yok'}
-                    <div class="ai-issues">
-                      <strong>Tespit Edilen Kusurlar:</strong> {sub.ai_validation_result.issues}
-                    </div>
-                  {/if}
-                </div>
-              {/if}
 
               <!-- Hakem Notu Girişi -->
               <div class="note-input-group">
@@ -1116,57 +1099,6 @@
     letter-spacing: -0.5px;
   }
 
-  /* AI Insight */
-  .ai-insight-box {
-    background: #f8fafc;
-    border: 1px solid #e2e8f0;
-    border-radius: 12px;
-    padding: 12px 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  .ai-box-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    font-size: 13px;
-    font-weight: 700;
-    color: #334155;
-  }
-
-  .ai-pill {
-    font-size: 11px;
-    padding: 2px 8px;
-    border-radius: 10px;
-    font-weight: 700;
-  }
-
-  .ai-pill.pass {
-    background: #ecfdf5;
-    color: #059669;
-  }
-
-  .ai-pill.warn {
-    background: #fffbeb;
-    color: #d97706;
-  }
-
-  .ai-reason {
-    margin: 0;
-    font-size: 12px;
-    color: #475569;
-    line-height: 1.4;
-  }
-
-  .ai-issues {
-    font-size: 12px;
-    color: #dc2626;
-    background: #fef2f2;
-    padding: 4px 8px;
-    border-radius: 6px;
-  }
 
   /* Not Girişi */
   .note-input-group label {
