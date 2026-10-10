@@ -14,7 +14,6 @@
 
     try {
       const data = await registerUser(fullName, email, password);
-      // Kayıt başarılı olunca doğrudan oturumu aç
       setAuth(data);
     } catch (err) {
       error = err.message;
@@ -25,11 +24,13 @@
 </script>
 
 <div class="card">
-  <h3>Yeni Hesap Oluştur</h3>
-  <p class="desc">İşaret dili veri toplama platformuna katılımcı olarak katılın.</p>
+  <div class="card-header">
+    <h3>Yeni Katılımcı Kaydı</h3>
+    <p class="desc">Veri toplama projesine veri sağlayıcı olarak kaydolun.</p>
+  </div>
 
   {#if error}
-    <div class="alert error">{error}</div>
+    <div class="gov-alert error">{error}</div>
   {/if}
 
   <form on:submit|preventDefault={handleRegister}>
@@ -49,7 +50,7 @@
       <input
         id="reg-email"
         type="email"
-        placeholder="ahmet@example.com"
+        placeholder="ornek@kurum.org"
         bind:value={email}
         required
       />
@@ -68,29 +69,37 @@
     </div>
 
     <button type="submit" class="primary-btn" disabled={loading}>
-      {loading ? 'Kayıt Yapılıyor...' : 'Kayıt Ol'}
+      {loading ? 'Kaydediliyor...' : 'Hesabı Oluştur'}
     </button>
   </form>
 </div>
 
 <style>
   .card {
-    background: white;
-    padding: 28px;
-    border-radius: 16px;
-    border: 1px solid #e2e8f0;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.04);
+    background: #ffffff;
+    padding: 24px;
+    border-radius: 4px;
+    border: 1px solid #cbd5e1;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  }
+
+  .card-header {
+    margin-bottom: 20px;
+    border-bottom: 1px solid #e2e8f0;
+    padding-bottom: 12px;
   }
 
   h3 {
-    margin: 0 0 6px;
-    font-size: 20px;
+    margin: 0 0 4px;
+    font-size: 16px;
+    font-weight: 700;
     color: #0f172a;
+    letter-spacing: -0.01em;
   }
 
   .desc {
-    margin: 0 0 20px;
-    font-size: 14px;
+    margin: 0;
+    font-size: 13px;
     color: #64748b;
   }
 
@@ -102,52 +111,48 @@
   }
 
   label {
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 600;
     color: #334155;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
   }
 
   input {
-    padding: 10px 14px;
-    border-radius: 10px;
+    padding: 9px 12px;
+    border-radius: 4px;
     border: 1px solid #cbd5e1;
     font-size: 14px;
+    color: #0f172a;
+    background: #ffffff;
     outline: none;
-    transition: border-color 0.2s;
+    transition: border-color 0.15s;
   }
 
   input:focus {
-    border-color: #3b82f6;
+    border-color: #0f172a;
+    box-shadow: 0 0 0 1px #0f172a;
   }
 
   .primary-btn {
     width: 100%;
-    padding: 12px;
-    background: #172033;
-    color: white;
-    border: none;
-    border-radius: 10px;
+    padding: 11px;
+    background: #0f172a;
+    color: #ffffff;
+    border: 1px solid #0f172a;
+    border-radius: 4px;
     font-weight: 600;
-    font-size: 15px;
+    font-size: 14px;
     cursor: pointer;
-    transition: opacity 0.2s;
+    transition: background-color 0.15s;
+  }
+
+  .primary-btn:hover:not(:disabled) {
+    background: #1e293b;
   }
 
   .primary-btn:disabled {
     opacity: 0.6;
     cursor: not-allowed;
-  }
-
-  .alert {
-    padding: 10px 14px;
-    border-radius: 8px;
-    font-size: 13px;
-    margin-bottom: 16px;
-  }
-
-  .alert.error {
-    background: #fef2f2;
-    color: #dc2626;
-    border: 1px solid #fecaca;
   }
 </style>

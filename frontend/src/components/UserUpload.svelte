@@ -466,8 +466,7 @@
 
       // Arka plan kuyruğuna gönder (Kullanıcı yapay zekayı beklemez, hemen yeni fotoğraf çekebilir)
       await uploadSubmission(currentLabel, croppedFile, null);
-
-      successMessage = `🎉 "${currentLabel}" fotoğrafı başarıyla yüklendi! Yapay zeka arka planda inceliyor, hemen yeni fotoğraf çekebilirsiniz.`;
+      successMessage = `"${currentLabel}" görseli sisteme iletildi. İnceleme sırasına alındı.`;
       signLabel = '';
       resetCapture();
       dispatch('uploaded');
@@ -490,299 +489,280 @@
   <div class="card-header">
     <div>
       <div class="title-with-badge">
-        <h3>📸 Yeni İşaret Fotoğrafı Yükle</h3>
+        <h3>İşaret Görseli Kaydı</h3>
         <span class="quota-pill {isLimitReached ? 'full' : ''}">
-          {isLimitReached ? '🛑 Kota Doldu (12/12)' : `Kalan Hak: ${remainingQuota}/12`}
+          {isLimitReached ? 'KOTA DOLDU (12/12)' : `KOTA: ${remainingQuota} / 12`}
         </span>
       </div>
       <p class="subtitle">
-        Kameranızla 5 saniye geri sayımla işaretinizi yapın veya cihazınızdan fotoğraf seçin.
+        İşaret görselini kamera veya dosya üzerinden belirleyip sisteme iletiniz.
       </p>
     </div>
 
     {#if !isLimitReached}
-      <!-- Mod Seçimi Butonları -->
       <div class="mode-toggle">
         <button
           type="button"
           class="mode-btn {captureMode === 'camera' ? 'active' : ''}"
           on:click={() => handleModeChange('camera')}
         >
-          📷 Kamera
+          Kamera İle Çek
         </button>
         <button
           type="button"
           class="mode-btn {captureMode === 'file' ? 'active' : ''}"
           on:click={() => handleModeChange('file')}
         >
-          📁 Dosya Seç
+          Dosyadan Yükle
         </button>
       </div>
     {/if}
   </div>
 
   {#if successMessage}
-    <div class="alert success">
-      <span>🎉 {successMessage}</span>
+    <div class="gov-alert success">
+      <span>{successMessage}</span>
     </div>
   {/if}
 
   {#if errorMessage}
-    <div class="alert error">
-      <span>⚠️ {errorMessage}</span>
+    <div class="gov-alert error">
+      <span>{errorMessage}</span>
     </div>
   {/if}
 
   {#if isLimitReached}
-    <!-- 12 Fotoğraf Sınırı Uyarı Kutusu -->
     <div class="limit-box">
-      <span class="limit-icon">🛑</span>
       <div class="limit-content">
-        <h4>İnceleme Kotası Doldu (12 / 12)</h4>
+        <h4>İnceleme Kotası Sınırı (12 / 12)</h4>
         <p>
-          Onaylanmayan veya reddedilmeyen (incelemede olan) maksimum <strong>12 adet fotoğraf</strong> sınırına ulaştınız.
+          İncelemede olan azami <strong>12 adet fotoğraf</strong> sınırına ulaşıldı.
         </p>
         <span class="limit-desc">
-          Hakemler mevcut yüklemelerinizi değerlendirip onaylayana veya reddedene kadar yeni fotoğraf çekemez ve yükleyemezsiniz.
+          Hakemler mevcut yüklemelerinizi sonuçlandırana kadar yeni kayıt yapılamaz.
         </span>
       </div>
     </div>
   {:else}
     <form on:submit|preventDefault={handleSubmit} class="form">
-    <!-- İşaret Adı Girişi -->
-    <div class="form-group">
-      <label for="sign-label">Hangi İşareti Yaptınız? <span class="required">*</span></label>
-      <input
-        id="sign-label"
-        type="text"
-        placeholder="Örn: Merhaba, Teşekkür Ederim, Su, Ev..."
-        bind:value={signLabel}
-        disabled={loading}
-        class="text-input"
-        required
-      />
-    </div>
-
-    <!-- Kamera veya Dosya veya Kırpma Alanı -->
-    <div class="capture-area">
-      <!-- Çizim için gizli canvas -->
-      <canvas bind:this={canvasElement} style="display: none;"></canvas>
-
-      {#if previewUrl}
-        <!-- 📐 El İşareti Kırpma / Kare Seçim Arayüzü -->
-        <div class="cropper-wrapper">
-          <div
-            class="crop-container"
-            role="region"
-            aria-label="El işareti kırpma alanı"
-            bind:this={cropContainer}
-            on:pointermove={handleCropPointerMove}
-            on:pointerup={handleCropPointerUp}
-            on:pointercancel={handleCropPointerUp}
-          >
-            <img
-              bind:this={previewImageElement}
-              src={previewUrl}
-              alt="İşaret Önizlemesi"
-              class="crop-base-img"
-              on:load={initCropBox}
-            />
-
-            <!-- Sürüklenebilir & Boyutlandırılabilir Kırpma Karesi -->
-            <div
-              class="crop-box"
-              role="group"
-              aria-label="El odak alanı karesi"
-              style="left: {cropX}px; top: {cropY}px; width: {cropSize}px; height: {cropSize}px;"
-              on:pointerdown={startCropDrag}
-            >
-              <div class="crop-grid">
-                <div class="crop-grid-line h1"></div>
-                <div class="crop-grid-line h2"></div>
-                <div class="crop-grid-line v1"></div>
-                <div class="crop-grid-line v2"></div>
-              </div>
-              <span class="crop-tag">✋ El Alanı (Sürükleyin)</span>
-
-              <!-- Sağ alt boyutlandırma tutamacı -->
-              <div
-                class="crop-resize-handle"
-                role="slider"
-                tabindex="0"
-                aria-label="Kare boyutunu ayarla"
-                aria-valuenow={cropPercent}
-                aria-valuemin="30"
-                aria-valuemax="95"
-                on:pointerdown={startCropResize}
-                title="Kareyi boyutlandırmak için çekiniz"
-              ></div>
-            </div>
-          </div>
-
-          <!-- Kırpma Kontrol ve Canlı Önizleme Çubuğu -->
-          <div class="crop-toolbar">
-            <div class="crop-preview-col">
-              <span class="toolbar-label">🔍 Odaklanan El:</span>
-              <div class="crop-thumb-frame">
-                <canvas bind:this={cropPreviewCanvas} width="128" height="128" class="crop-thumb-canvas"></canvas>
-              </div>
-            </div>
-
-            <div class="crop-controls-col">
-              <div class="slider-row">
-                <label for="crop-slider">📐 Kare Boyutu: <strong>%{cropPercent}</strong></label>
-                <input
-                  id="crop-slider"
-                  type="range"
-                  min="30"
-                  max="95"
-                  bind:value={cropPercent}
-                  on:input={handleCropSliderChange}
-                  class="crop-range-slider"
-                />
-              </div>
-              <div class="tool-btns-row">
-                <button type="button" class="btn btn-sm-outline" on:click={centerCropBox}>
-                  🎯 Ortala
-                </button>
-                <button type="button" class="btn btn-sm-outline" on:click={handleRetake}>
-                  🔄 {captureMode === 'camera' ? 'Yeniden Çek' : 'Başka Fotoğraf Seç'}
-                </button>
-              </div>
-              <p class="crop-hint">
-                💡 Sarı kareyi el işaretinizin üzerine getiriniz. Yalnızca bu kare yapay zekaya ve hakeme iletilecektir.
-              </p>
-            </div>
-          </div>
-        </div>
-      {/if}
-
-      {#if captureMode === 'camera'}
-        <!-- Canlı Kamera Kapsayıcısı (Kamera akışının kopmaması için DOM'da tutulur) -->
-        <div class="camera-wrapper" style={previewUrl ? 'display: none;' : ''}>
-          {#if cameraError}
-            <div class="camera-error">
-              <p>{cameraError}</p>
-              <button type="button" class="btn secondary" on:click={startCamera}>
-                Tekrar Dene
-              </button>
-            </div>
-          {:else if !cameraActive}
-            <div class="camera-idle">
-              <span class="idle-icon">📹</span>
-              <p>Kameranızı açarak 5 saniyelik zamanlayıcı ile fotoğraf çekebilirsiniz.</p>
-              <button type="button" class="btn primary" on:click={startCamera}>
-                Kamerayı Başlat
-              </button>
-            </div>
-          {:else}
-            <!-- Canlı Kamera Kutusu (Video ve Butonlar Birlikte) -->
-            <div class="video-container">
-              <video
-                bind:this={videoElement}
-                autoplay
-                playsinline
-                muted
-                class="live-video"
-              ></video>
-
-              <!-- El Pozisyon Kılavuz Çerçevesi -->
-              <div class="camera-hand-guide">
-                <div class="guide-square">
-                  <span class="guide-label">✋ El İşaretinizi Buraya Getirin</span>
-                </div>
-              </div>
-
-              <!-- Geri Sayım Rozeti / Animasyonu -->
-              {#if isCountingDown}
-                <div class="countdown-overlay">
-                  <div class="countdown-circle">
-                    <span class="countdown-number">{countdownSeconds}</span>
-                  </div>
-                  <p class="countdown-hint">Ellerinizi yerleştirin ve pozunuzu koruyun!</p>
-                  <button type="button" class="cancel-timer-btn" on:click={cancelCountdown}>
-                    İptal Et
-                  </button>
-                </div>
-              {/if}
-
-              <!-- Kamera Çekim Kontrolleri -->
-              {#if !isCountingDown}
-                <div class="video-controls">
-                  <button
-                    type="button"
-                    class="btn timer-btn"
-                    on:click={startCountdownCapture}
-                  >
-                    ⏱️ 5 Saniyelik Sayaç ile Çek
-                  </button>
-                  <button
-                    type="button"
-                    class="btn instant-btn"
-                    on:click={captureSnapshot}
-                    title="Sayaçsız hemen çek"
-                  >
-                    📸 Hemen Çek
-                  </button>
-                </div>
-              {/if}
-            </div>
-          {/if}
-        </div>
-      {:else if !previewUrl}
-        <!-- Dosya Yükleme Dropzone -->
-        <div class="file-wrapper">
-          <label class="file-dropzone">
-            <input
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              on:change={handleFileSelect}
-              class="file-input"
-            />
-            <span class="dropzone-icon">🖼️</span>
-            <span class="dropzone-text">Fotoğraf seçmek için tıklayın veya sürükleyin</span>
-            <span class="dropzone-sub">Desteklenen: JPG, PNG, WebP (Maksimum 10MB)</span>
-          </label>
-        </div>
-      {/if}
-    </div>
-
-    <!-- Gönderim Aksiyon Butonları -->
-    <div class="submit-action">
-      {#if previewUrl}
-        <button
-          type="button"
-          class="btn retake-alt-btn"
-          on:click={handleRetake}
+      <div class="form-group">
+        <label for="sign-label">İşaret Adı / Etiketi <span class="required">*</span></label>
+        <input
+          id="sign-label"
+          type="text"
+          placeholder="Örn: Merhaba, Teşekkür, Su, Ev..."
+          bind:value={signLabel}
           disabled={loading}
-        >
-          🔄 Yeniden Çek
-        </button>
-      {/if}
-      <button
-        type="submit"
-        class="btn submit-btn"
-        disabled={loading || (!capturedBlob && !selectedFile)}
-      >
-        {#if loading}
-          ⏳ Yükleniyor...
-        {:else}
-          🚀 Hakeme Gönder
+          class="text-input"
+          required
+        />
+      </div>
+
+      <div class="capture-area">
+        <canvas bind:this={canvasElement} style="display: none;"></canvas>
+
+        {#if previewUrl}
+          <div class="cropper-wrapper">
+            <div
+              class="crop-container"
+              role="region"
+              aria-label="El işareti kırpma alanı"
+              bind:this={cropContainer}
+              on:pointermove={handleCropPointerMove}
+              on:pointerup={handleCropPointerUp}
+              on:pointercancel={handleCropPointerUp}
+            >
+              <img
+                bind:this={previewImageElement}
+                src={previewUrl}
+                alt="İşaret Önizlemesi"
+                class="crop-base-img"
+                on:load={initCropBox}
+              />
+
+              <div
+                class="crop-box"
+                role="group"
+                aria-label="El odak alanı karesi"
+                style="left: {cropX}px; top: {cropY}px; width: {cropSize}px; height: {cropSize}px;"
+                on:pointerdown={startCropDrag}
+              >
+                <div class="crop-grid">
+                  <div class="crop-grid-line h1"></div>
+                  <div class="crop-grid-line h2"></div>
+                  <div class="crop-grid-line v1"></div>
+                  <div class="crop-grid-line v2"></div>
+                </div>
+                <span class="crop-tag">Kırpma Alanı</span>
+
+                <div
+                  class="crop-resize-handle"
+                  role="slider"
+                  tabindex="0"
+                  aria-label="Kare boyutunu ayarla"
+                  aria-valuenow={cropPercent}
+                  aria-valuemin="30"
+                  aria-valuemax="95"
+                  on:pointerdown={startCropResize}
+                  title="Kare boyutunu ayarlamak için sürükleyiniz"
+                ></div>
+              </div>
+            </div>
+
+            <div class="crop-toolbar">
+              <div class="crop-preview-col">
+                <span class="toolbar-label">Önizleme:</span>
+                <div class="crop-thumb-frame">
+                  <canvas bind:this={cropPreviewCanvas} width="128" height="128" class="crop-thumb-canvas"></canvas>
+                </div>
+              </div>
+
+              <div class="crop-controls-col">
+                <div class="slider-row">
+                  <label for="crop-slider">Çerçeve Boyutu: <strong>%{cropPercent}</strong></label>
+                  <input
+                    id="crop-slider"
+                    type="range"
+                    min="30"
+                    max="95"
+                    bind:value={cropPercent}
+                    on:input={handleCropSliderChange}
+                    class="crop-range-slider"
+                  />
+                </div>
+                <div class="tool-btns-row">
+                  <button type="button" class="btn btn-sm-outline" on:click={centerCropBox}>
+                    Ortala
+                  </button>
+                  <button type="button" class="btn btn-sm-outline" on:click={handleRetake}>
+                    {captureMode === 'camera' ? 'Yeniden Çek' : 'Farklı Görsel Seç'}
+                  </button>
+                </div>
+                <p class="crop-hint">
+                  Çerçeveyi el işaretinin üzerine getiriniz. Yalnızca bu kare veri setine aktarılacaktır.
+                </p>
+              </div>
+            </div>
+          </div>
         {/if}
-      </button>
-    </div>
-  </form>
+
+        {#if captureMode === 'camera'}
+          <div class="camera-wrapper" style={previewUrl ? 'display: none;' : ''}>
+            {#if cameraError}
+              <div class="camera-error">
+                <p>{cameraError}</p>
+                <button type="button" class="btn secondary" on:click={startCamera}>
+                  Tekrar Dene
+                </button>
+              </div>
+            {:else if !cameraActive}
+              <div class="camera-idle">
+                <p>Kamera erişimini başlatarak işaret fotoğrafı çekebilirsiniz.</p>
+                <button type="button" class="btn primary" on:click={startCamera}>
+                  Kamerayı Başlat
+                </button>
+              </div>
+            {:else}
+              <div class="video-container">
+                <video
+                  bind:this={videoElement}
+                  autoplay
+                  playsinline
+                  muted
+                  class="live-video"
+                ></video>
+
+                <div class="camera-hand-guide">
+                  <div class="guide-square">
+                    <span class="guide-label">İşaret Alanı Kılavuzu</span>
+                  </div>
+                </div>
+
+                {#if isCountingDown}
+                  <div class="countdown-overlay">
+                    <div class="countdown-circle">
+                      <span class="countdown-number">{countdownSeconds}</span>
+                    </div>
+                    <p class="countdown-hint">İşaret pozisyonunu koruyunuz.</p>
+                    <button type="button" class="cancel-timer-btn" on:click={cancelCountdown}>
+                      İptal
+                    </button>
+                  </div>
+                {/if}
+
+                {#if !isCountingDown}
+                  <div class="video-controls">
+                    <button
+                      type="button"
+                      class="btn timer-btn"
+                      on:click={startCountdownCapture}
+                    >
+                      5 Sn Sayaç İle Çek
+                    </button>
+                    <button
+                      type="button"
+                      class="btn instant-btn"
+                      on:click={captureSnapshot}
+                      title="Sayaçsız doğrudan çek"
+                    >
+                      Anlık Çekim
+                    </button>
+                  </div>
+                {/if}
+              </div>
+            {/if}
+          </div>
+        {:else if !previewUrl}
+          <div class="file-wrapper">
+            <label class="file-dropzone">
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                on:change={handleFileSelect}
+                class="file-input"
+              />
+              <span class="dropzone-text">Görsel seçmek için tıklayınız veya sürükleyiniz</span>
+              <span class="dropzone-sub">Desteklenen: JPG, PNG, WebP (Azami 10MB)</span>
+            </label>
+          </div>
+        {/if}
+      </div>
+
+      <div class="submit-action">
+        {#if previewUrl}
+          <button
+            type="button"
+            class="btn retake-alt-btn"
+            on:click={handleRetake}
+            disabled={loading}
+          >
+            İptal ve Yeniden Çek
+          </button>
+        {/if}
+        <button
+          type="submit"
+          class="btn submit-btn"
+          disabled={loading || (!capturedBlob && !selectedFile)}
+        >
+          {#if loading}
+            Kaydediliyor...
+          {:else}
+            Sisteme Kaydet ve İlet
+          {/if}
+        </button>
+      </div>
+    </form>
   {/if}
 </div>
 
 <style>
   .upload-card {
-    background: white;
-    padding: 28px;
-    border-radius: 16px;
-    border: 1px solid #e2e8f0;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.04);
-    margin-bottom: 24px;
+    background: #ffffff;
+    padding: 24px;
+    border-radius: 4px;
+    border: 1px solid #cbd5e1;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+    margin-bottom: 20px;
   }
 
   .card-header {
@@ -791,7 +771,9 @@
     align-items: flex-start;
     flex-wrap: wrap;
     gap: 16px;
-    margin-bottom: 20px;
+    margin-bottom: 16px;
+    border-bottom: 1px solid #e2e8f0;
+    padding-bottom: 14px;
   }
 
   .title-with-badge {
@@ -804,138 +786,135 @@
 
   h3 {
     margin: 0;
-    font-size: 20px;
+    font-size: 16px;
+    font-weight: 700;
     color: #0f172a;
+    letter-spacing: -0.01em;
   }
 
   .quota-pill {
     display: inline-flex;
     align-items: center;
-    padding: 3px 10px;
-    border-radius: 20px;
-    font-size: 12px;
+    padding: 2px 8px;
+    border-radius: 3px;
+    font-size: 11px;
     font-weight: 700;
-    background: #e0f2fe;
-    color: #0369a1;
-    border: 1px solid #bae6fd;
+    background: #f1f5f9;
+    color: #334155;
+    border: 1px solid #cbd5e1;
+    letter-spacing: 0.04em;
   }
 
   .quota-pill.full {
-    background: #fee2e2;
-    color: #b91c1c;
-    border-color: #fecaca;
+    background: #fff7ed;
+    color: #c2410c;
+    border-color: #fed7aa;
   }
 
   .subtitle {
     margin: 0;
-    font-size: 14px;
+    font-size: 13px;
     color: #64748b;
   }
 
   /* Limit Kutusu */
   .limit-box {
-    display: flex;
-    align-items: flex-start;
-    gap: 16px;
-    background: #fffbeb;
-    border: 1px solid #fde68a;
-    border-radius: 12px;
-    padding: 20px;
+    background: #fff7ed;
+    border: 1px solid #fed7aa;
+    border-radius: 4px;
+    padding: 16px;
     margin-top: 10px;
   }
 
-  .limit-icon {
-    font-size: 32px;
-    line-height: 1;
-  }
-
   .limit-content h4 {
-    margin: 0 0 6px;
-    font-size: 16px;
-    color: #92400e;
+    margin: 0 0 4px;
+    font-size: 14px;
+    font-weight: 700;
+    color: #9a3412;
   }
 
   .limit-content p {
     margin: 0 0 4px;
-    font-size: 14px;
-    color: #78350f;
+    font-size: 13px;
+    color: #7c2d12;
     line-height: 1.5;
   }
 
   .limit-desc {
-    font-size: 13px;
-    color: #b45309;
-    font-style: italic;
+    font-size: 12px;
+    color: #9a3412;
   }
 
   .mode-toggle {
     display: flex;
-    background: #f1f5f9;
-    padding: 4px;
-    border-radius: 10px;
-    gap: 4px;
+    background: #e2e8f0;
+    padding: 3px;
+    border-radius: 4px;
+    gap: 2px;
   }
 
   .mode-btn {
-    padding: 8px 16px;
+    padding: 6px 14px;
     border: none;
     background: transparent;
-    border-radius: 8px;
-    font-size: 13px;
+    border-radius: 3px;
+    font-size: 12px;
     font-weight: 600;
-    color: #64748b;
+    color: #475569;
     cursor: pointer;
-    transition: all 0.2s;
+    transition: background-color 0.15s, color 0.15s;
   }
 
   .mode-btn.active {
-    background: white;
-    color: #0284c7;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+    background: #0f172a;
+    color: #ffffff;
   }
 
   .form {
     display: flex;
     flex-direction: column;
-    gap: 20px;
+    gap: 16px;
   }
 
   .form-group {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
   }
 
   label {
-    font-size: 14px;
+    font-size: 12px;
     font-weight: 600;
     color: #334155;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
   }
 
   .required {
-    color: #ef4444;
+    color: #b91c1c;
   }
 
   .text-input {
-    padding: 12px 16px;
+    padding: 9px 12px;
     border: 1px solid #cbd5e1;
-    border-radius: 10px;
-    font-size: 15px;
+    border-radius: 4px;
+    font-size: 14px;
     color: #0f172a;
+    background: #ffffff;
     outline: none;
-    transition: border-color 0.2s, box-shadow 0.2s;
+    transition: border-color 0.15s;
   }
 
   .text-input:focus {
-    border-color: #0284c7;
-    box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.15);
+    border-color: #0f172a;
+    box-shadow: 0 0 0 1px #0f172a;
   }
 
   .capture-area {
     min-height: 280px;
-    border-radius: 14px;
+    border-radius: 4px;
     background: #f8fafc;
-    border: 2px dashed #cbd5e1;
+    border: 1px solid #cbd5e1;
     overflow: hidden;
     position: relative;
     display: flex;
@@ -950,20 +929,24 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
+    padding: 16px;
   }
 
   .camera-idle,
   .camera-error {
     text-align: center;
-    padding: 40px 20px;
+    padding: 32px 16px;
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 12px;
   }
 
-  .idle-icon {
-    font-size: 48px;
+  .camera-idle p,
+  .camera-error p {
+    font-size: 13px;
+    color: #64748b;
+    margin: 0;
   }
 
   .video-container {
@@ -971,8 +954,8 @@
     width: 100%;
     max-width: 640px;
     aspect-ratio: 4 / 3;
-    background: #000;
-    border-radius: 10px;
+    background: #0f172a;
+    border-radius: 4px;
     overflow: hidden;
     display: flex;
     align-items: center;
@@ -983,79 +966,61 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
-    transform: scaleX(-1); /* Ayna efekti */
+    transform: scaleX(-1);
   }
 
-  /* 5 Saniyelik Sayaç Efekti */
+  /* Sayaç Efekti */
   .countdown-overlay {
     position: absolute;
     inset: 0;
-    background: rgba(15, 23, 42, 0.65);
-    backdrop-filter: blur(2px);
+    background: rgba(15, 23, 42, 0.7);
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 16px;
+    gap: 12px;
     z-index: 10;
   }
 
   .countdown-circle {
-    width: 110px;
-    height: 110px;
+    width: 80px;
+    height: 80px;
     border-radius: 50%;
-    background: #0284c7;
+    background: #0f172a;
+    border: 2px solid #ffffff;
     display: flex;
     align-items: center;
     justify-content: center;
-    box-shadow: 0 0 30px rgba(2, 132, 199, 0.8);
-    animation: pulse 1s infinite;
-  }
-
-  @keyframes pulse {
-    0% {
-      transform: scale(0.95);
-      box-shadow: 0 0 20px rgba(2, 132, 199, 0.6);
-    }
-    50% {
-      transform: scale(1.1);
-      box-shadow: 0 0 40px rgba(2, 132, 199, 0.9);
-    }
-    100% {
-      transform: scale(0.95);
-      box-shadow: 0 0 20px rgba(2, 132, 199, 0.6);
-    }
   }
 
   .countdown-number {
-    font-size: 54px;
-    font-weight: 800;
-    color: white;
+    font-size: 36px;
+    font-weight: 700;
+    color: #ffffff;
   }
 
   .countdown-hint {
-    color: white;
-    font-size: 15px;
-    font-weight: 600;
-    text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+    color: #f8fafc;
+    font-size: 13px;
+    font-weight: 500;
     margin: 0;
   }
 
   .cancel-timer-btn {
-    background: rgba(255, 255, 255, 0.2);
-    color: white;
-    border: 1px solid rgba(255, 255, 255, 0.4);
-    padding: 6px 14px;
-    border-radius: 20px;
-    font-size: 12px;
+    background: rgba(255, 255, 255, 0.15);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    padding: 5px 12px;
+    border-radius: 3px;
+    font-size: 11px;
     cursor: pointer;
   }
 
   .cancel-timer-btn:hover {
-    background: rgba(255, 255, 255, 0.3);
+    background: rgba(255, 255, 255, 0.25);
   }
 
-  /* Canlı Kamera El Pozisyon Kılavuzu */
+  /* Kamera Pozisyon Kılavuzu */
   .camera-hand-guide {
     position: absolute;
     inset: 0;
@@ -1069,73 +1034,68 @@
   .guide-square {
     width: 220px;
     height: 220px;
-    border: 2px dashed rgba(56, 189, 248, 0.7);
-    border-radius: 16px;
-    box-shadow: 0 0 20px rgba(56, 189, 248, 0.2);
+    border: 2px dashed rgba(255, 255, 255, 0.7);
+    border-radius: 4px;
     display: flex;
     align-items: flex-end;
     justify-content: center;
     padding-bottom: 8px;
-    animation: guideBreathe 3s infinite ease-in-out;
-  }
-
-  @keyframes guideBreathe {
-    0%, 100% { border-color: rgba(56, 189, 248, 0.5); transform: scale(1); }
-    50% { border-color: rgba(56, 189, 248, 0.9); transform: scale(1.02); }
   }
 
   .guide-label {
-    background: rgba(15, 23, 42, 0.75);
-    color: #bae6fd;
-    font-size: 11px;
+    background: rgba(15, 23, 42, 0.85);
+    color: #f8fafc;
+    font-size: 10px;
     font-weight: 600;
     padding: 3px 8px;
-    border-radius: 6px;
+    border-radius: 3px;
+    letter-spacing: 0.03em;
   }
 
   .video-controls {
     position: absolute;
-    bottom: 16px;
+    bottom: 14px;
     display: flex;
-    gap: 12px;
+    gap: 10px;
     z-index: 5;
   }
 
   .timer-btn {
-    background: #0284c7;
-    color: white;
-    padding: 12px 20px;
-    border-radius: 30px;
-    font-weight: 700;
-    font-size: 14px;
-    box-shadow: 0 4px 12px rgba(2, 132, 199, 0.4);
+    background: #0f172a;
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    color: #ffffff;
+    padding: 9px 16px;
+    border-radius: 4px;
+    font-weight: 600;
+    font-size: 13px;
   }
 
   .timer-btn:hover {
-    background: #0369a1;
+    background: #1e293b;
   }
 
   .instant-btn {
-    background: rgba(255, 255, 255, 0.9);
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
     color: #0f172a;
-    padding: 12px 18px;
-    border-radius: 30px;
+    padding: 9px 14px;
+    border-radius: 4px;
     font-weight: 600;
     font-size: 13px;
   }
 
   .instant-btn:hover {
-    background: white;
+    background: #f1f5f9;
   }
 
-  /* 📐 Kırpma Arayüzü */
+  /* Kırpma Arayüzü */
   .cropper-wrapper {
     width: 100%;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 14px;
-    padding: 10px 0;
+    gap: 12px;
+    padding: 12px;
   }
 
   .crop-container {
@@ -1144,11 +1104,10 @@
     max-width: 640px;
     aspect-ratio: 4 / 3;
     background: #0f172a;
-    border-radius: 12px;
+    border-radius: 4px;
     overflow: hidden;
     user-select: none;
     touch-action: none;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
   }
 
   .crop-base-img {
@@ -1161,9 +1120,9 @@
 
   .crop-box {
     position: absolute;
-    border: 2.5px solid #facc15;
-    box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.65), 0 0 16px rgba(250, 204, 21, 0.35);
-    border-radius: 6px;
+    border: 2px solid #ffffff;
+    box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.7);
+    border-radius: 2px;
     cursor: move;
     box-sizing: border-box;
     touch-action: none;
@@ -1177,7 +1136,7 @@
 
   .crop-grid-line {
     position: absolute;
-    background: rgba(250, 204, 21, 0.3);
+    background: rgba(255, 255, 255, 0.3);
   }
 
   .crop-grid-line.h1 { top: 33.3%; left: 0; right: 0; height: 1px; }
@@ -1187,44 +1146,41 @@
 
   .crop-tag {
     position: absolute;
-    top: 6px;
-    left: 6px;
-    background: rgba(0, 0, 0, 0.75);
-    color: #facc15;
-    font-size: 11px;
-    font-weight: 700;
-    padding: 2px 7px;
-    border-radius: 4px;
+    top: 4px;
+    left: 4px;
+    background: rgba(15, 23, 42, 0.85);
+    color: #ffffff;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 6px;
+    border-radius: 2px;
     pointer-events: none;
-    white-space: nowrap;
+    letter-spacing: 0.03em;
   }
 
   .crop-resize-handle {
     position: absolute;
-    right: -7px;
-    bottom: -7px;
-    width: 22px;
-    height: 22px;
-    background: #facc15;
-    border: 2px solid white;
-    border-radius: 50%;
+    right: -6px;
+    bottom: -6px;
+    width: 14px;
+    height: 14px;
+    background: #ffffff;
+    border: 2px solid #0f172a;
     cursor: nwse-resize;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
     touch-action: none;
     z-index: 10;
   }
 
-  /* Kırpma Araç Çubuğu & Önizleme */
   .crop-toolbar {
     width: 100%;
     max-width: 640px;
     display: flex;
     align-items: center;
     gap: 16px;
-    background: #f8fafc;
-    border: 1px solid #e2e8f0;
-    border-radius: 12px;
-    padding: 14px 18px;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    padding: 12px 16px;
     box-sizing: border-box;
     flex-wrap: wrap;
   }
@@ -1233,25 +1189,24 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
   }
 
   .toolbar-label {
-    font-size: 11px;
+    font-size: 10px;
     font-weight: 700;
-    color: #475569;
+    color: #64748b;
     text-transform: uppercase;
-    letter-spacing: 0.5px;
+    letter-spacing: 0.05em;
   }
 
   .crop-thumb-frame {
-    width: 72px;
-    height: 72px;
-    border-radius: 8px;
-    border: 2px solid #facc15;
+    width: 64px;
+    height: 64px;
+    border-radius: 2px;
+    border: 1px solid #cbd5e1;
     overflow: hidden;
     background: #0f172a;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
   }
 
   .crop-thumb-canvas {
@@ -1266,7 +1221,7 @@
     min-width: 240px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
   }
 
   .slider-row {
@@ -1274,43 +1229,42 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    font-size: 13px;
+    font-size: 12px;
     color: #334155;
     font-weight: 600;
   }
 
   .crop-range-slider {
     flex: 1;
-    accent-color: #0284c7;
+    accent-color: #0f172a;
     cursor: pointer;
   }
 
   .tool-btns-row {
     display: flex;
-    gap: 8px;
+    gap: 6px;
     flex-wrap: wrap;
   }
 
   .btn-sm-outline {
-    background: white;
+    background: #f8fafc;
     color: #334155;
     border: 1px solid #cbd5e1;
     font-size: 12px;
     font-weight: 600;
-    padding: 6px 12px;
-    border-radius: 6px;
+    padding: 5px 10px;
+    border-radius: 3px;
     cursor: pointer;
-    transition: all 0.2s;
+    transition: background-color 0.15s;
   }
 
   .btn-sm-outline:hover {
-    background: #f1f5f9;
-    border-color: #94a3b8;
+    background: #e2e8f0;
   }
 
   .crop-hint {
     margin: 0;
-    font-size: 12px;
+    font-size: 11px;
     color: #64748b;
     line-height: 1.4;
   }
@@ -1325,7 +1279,7 @@
 
   .file-dropzone {
     width: 100%;
-    padding: 48px 24px;
+    padding: 40px 20px;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -1338,15 +1292,10 @@
     display: none;
   }
 
-  .dropzone-icon {
-    font-size: 42px;
-    margin-bottom: 8px;
-  }
-
   .dropzone-text {
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 600;
-    color: #0284c7;
+    color: #0f172a;
   }
 
   .dropzone-sub {
@@ -1355,87 +1304,74 @@
     margin-top: 4px;
   }
 
-  /* Butonlar & Genel */
+  /* Butonlar & Aksiyon */
   .btn {
     border: none;
     cursor: pointer;
     font-family: inherit;
-    transition: all 0.2s;
+    transition: background-color 0.15s, opacity 0.15s;
   }
 
   .btn.primary {
-    background: #0284c7;
-    color: white;
-    padding: 10px 20px;
-    border-radius: 8px;
+    background: #0f172a;
+    color: #ffffff;
+    padding: 9px 18px;
+    border-radius: 4px;
     font-weight: 600;
+    font-size: 13px;
   }
 
+  .btn.secondary {
+    background: #f1f5f9;
+    border: 1px solid #cbd5e1;
+    color: #334155;
+    padding: 8px 16px;
+    border-radius: 4px;
+    font-weight: 600;
+    font-size: 13px;
+  }
 
   .submit-action {
     display: flex;
     justify-content: flex-end;
-    gap: 12px;
+    gap: 10px;
     flex-wrap: wrap;
     align-items: center;
+    border-top: 1px solid #e2e8f0;
+    padding-top: 14px;
   }
 
   .submit-btn {
-    background: #10b981;
-    color: white;
-    font-size: 15px;
-    font-weight: 700;
-    padding: 14px 28px;
-    border-radius: 10px;
-    box-shadow: 0 4px 12px rgba(16, 185, 129, 0.3);
+    background: #0f172a;
+    color: #ffffff;
+    font-size: 14px;
+    font-weight: 600;
+    padding: 10px 24px;
+    border-radius: 4px;
+    border: 1px solid #0f172a;
   }
 
   .submit-btn:hover:not(:disabled) {
-    background: #059669;
-    transform: translateY(-1px);
+    background: #1e293b;
   }
 
   .submit-btn:disabled {
     background: #94a3b8;
-    box-shadow: none;
+    border-color: #94a3b8;
     cursor: not-allowed;
   }
 
   .retake-alt-btn {
-    background: #f1f5f9;
+    background: #ffffff;
     color: #334155;
     border: 1px solid #cbd5e1;
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 600;
-    padding: 12px 20px;
-    border-radius: 10px;
+    padding: 10px 18px;
+    border-radius: 4px;
   }
 
   .retake-alt-btn:hover:not(:disabled) {
-    background: #e2e8f0;
-  }
-
-  @keyframes fadeIn {
-    from { opacity: 0; transform: translateY(-4px); }
-    to { opacity: 1; transform: translateY(0); }
-  }
-
-  .alert {
-    padding: 12px 16px;
-    border-radius: 10px;
-    font-size: 14px;
-    font-weight: 500;
-  }
-
-  .alert.success {
-    background: #ecfdf5;
-    color: #065f46;
-    border: 1px solid #a7f3d0;
-  }
-
-  .alert.error {
-    background: #fef2f2;
-    color: #991b1b;
-    border: 1px solid #fecaca;
+    background: #f1f5f9;
   }
 </style>

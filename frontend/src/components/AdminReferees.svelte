@@ -29,7 +29,7 @@
 
     try {
       const newRef = await createReferee(fullName, email, password);
-      successMsg = `Hakem "${newRef.full_name}" başarıyla oluşturuldu!`;
+      successMsg = `Hakem "${newRef.full_name}" başarıyla oluşturuldu.`;
       fullName = '';
       email = '';
       password = '';
@@ -49,55 +49,54 @@
 <div class="admin-panel">
   <div class="panel-header">
     <div class="title-wrap">
-      <span class="shield">🛡️</span>
       <div>
-        <h3>Hakem Yönetim Paneli</h3>
-        <p class="desc">Sadece Yöneticiler yeni hakem hesabı tanımlayabilir veya mevcut hakemleri görebilir.</p>
+        <h3>HAKEM YÖNETİM PANELİ</h3>
+        <p class="desc">Sistem yöneticisi tarafından yeni hakem hesabı oluşturma ve yetkili hakem listesi yönetimi.</p>
       </div>
     </div>
   </div>
 
   {#if error}
-    <div class="alert error">{error}</div>
+    <div class="gov-alert danger">{error}</div>
   {/if}
 
   {#if successMsg}
-    <div class="alert success">{successMsg}</div>
+    <div class="gov-alert success">{successMsg}</div>
   {/if}
 
   <div class="grid">
     <!-- Hakem Ekleme Formu -->
     <div class="card form-card">
-      <h4>Yeni Hakem Tanımla</h4>
+      <h4 class="card-title">YENİ HAKEM TANIMLAMA</h4>
       <form on:submit|preventDefault={handleCreateReferee}>
         <div class="form-group">
-          <label for="ref-name">Hakem Adı ve Soyadı</label>
+          <label for="ref-name">Ad Soyad</label>
           <input
             id="ref-name"
             type="text"
-            placeholder="Örn: Mehmet Hakem"
+            placeholder="Ad ve soyad giriniz"
             bind:value={fullName}
             required
           />
         </div>
 
         <div class="form-group">
-          <label for="ref-email">Hakem E-Posta Adresi</label>
+          <label for="ref-email">Kurumsal E-Posta</label>
           <input
             id="ref-email"
             type="email"
-            placeholder="hakem@isaretle.org"
+            placeholder="ornek@isaretle.gov.tr"
             bind:value={email}
             required
           />
         </div>
 
         <div class="form-group">
-          <label for="ref-password">Geçici Şifre (En az 6 karakter)</label>
+          <label for="ref-password">Geçici Erişim Parolası</label>
           <input
             id="ref-password"
             type="password"
-            placeholder="••••••••"
+            placeholder="En az 6 karakter"
             bind:value={password}
             minlength="6"
             required
@@ -105,7 +104,7 @@
         </div>
 
         <button type="submit" class="create-btn" disabled={loadingCreate}>
-          {loadingCreate ? 'Hakem Tanımlanıyor...' : '+ Hakem Olarak Kaydet'}
+          {loadingCreate ? 'KAYDEDİLİYOR...' : 'HAKEMİ KAYDET'}
         </button>
       </form>
     </div>
@@ -113,28 +112,28 @@
     <!-- Mevcut Hakemler Listesi -->
     <div class="card list-card">
       <div class="list-header">
-        <h4>Sistemdeki Hakemler ({referees.length})</h4>
+        <h4 class="card-title">YETKİLİ HAKEM LİSTESİ ({referees.length})</h4>
         <button class="small-btn" on:click={fetchReferees} disabled={loadingList}>
-          {loadingList ? '...' : 'Yenile'}
+          {loadingList ? '...' : 'YENİLE'}
         </button>
       </div>
 
       {#if loadingList}
-        <p class="muted">Hakemler yükleniyor...</p>
+        <div class="empty-state">Hakem listesi sorgulanıyor...</div>
       {:else if referees.length === 0}
         <div class="empty-state">
-          <p>Henüz tanımlanmış bir hakem bulunmuyor.</p>
-          <span>Soldaki formu kullanarak ilk hakemi sisteme ekleyebilirsiniz.</span>
+          <p>Kayıtlı hakem personeli bulunmuyor.</p>
+          <span>Sol paneldeki form aracılığıyla sisteme yeni hakem tanımlayabilirsiniz.</span>
         </div>
       {:else}
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Ad Soyad</th>
-                <th>E-Posta</th>
-                <th>Rol</th>
-                <th>Durum</th>
+                <th>AD SOYAD</th>
+                <th>E-POSTA</th>
+                <th>YETKİ</th>
+                <th>DURUM</th>
               </tr>
             </thead>
             <tbody>
@@ -142,10 +141,10 @@
                 <tr>
                   <td><strong>{ref.full_name}</strong></td>
                   <td><code>{ref.email}</code></td>
-                  <td><span class="role-badge">Hakem</span></td>
+                  <td><span class="role-badge">HAKEM</span></td>
                   <td>
                     <span class="status-pill {ref.is_active ? 'active' : ''}">
-                      {ref.is_active ? 'Aktif' : 'Pasif'}
+                      {ref.is_active ? 'AKTİF' : 'PASİF'}
                     </span>
                   </td>
                 </tr>
@@ -160,39 +159,37 @@
 
 <style>
   .admin-panel {
-    margin-top: 10px;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
   }
 
   .panel-header {
-    margin-bottom: 18px;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    padding: 16px 20px;
   }
 
-  .title-wrap {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-
-  .shield {
-    font-size: 28px;
-  }
-
-  h3 {
+  .title-wrap h3 {
     margin: 0 0 4px;
-    font-size: 20px;
+    font-size: 16px;
+    font-weight: 700;
     color: #0f172a;
+    letter-spacing: 0.04em;
   }
 
   .desc {
     margin: 0;
-    font-size: 14px;
+    font-size: 13px;
     color: #64748b;
   }
 
   .grid {
     display: grid;
-    grid-template-columns: 1fr 1.3fr;
-    gap: 20px;
+    grid-template-columns: 1fr 1.5fr;
+    gap: 16px;
   }
 
   @media (max-width: 850px) {
@@ -202,17 +199,18 @@
   }
 
   .card {
-    background: white;
-    padding: 24px;
-    border-radius: 16px;
-    border: 1px solid #e2e8f0;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.04);
+    background: #ffffff;
+    padding: 20px;
+    border-radius: 4px;
+    border: 1px solid #cbd5e1;
   }
 
-  h4 {
+  .card-title {
     margin: 0 0 16px;
-    font-size: 16px;
-    color: #1e293b;
+    font-size: 13px;
+    font-weight: 700;
+    color: #0f172a;
+    letter-spacing: 0.05em;
   }
 
   .form-group {
@@ -223,37 +221,43 @@
   }
 
   label {
-    font-size: 13px;
-    font-weight: 600;
+    font-size: 12px;
+    font-weight: 700;
     color: #334155;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
   }
 
   input {
-    padding: 10px 14px;
-    border-radius: 10px;
+    padding: 9px 12px;
+    border-radius: 2px;
     border: 1px solid #cbd5e1;
-    font-size: 14px;
+    font-size: 13px;
+    color: #0f172a;
     outline: none;
+    background: #ffffff;
   }
 
   input:focus {
-    border-color: #3b82f6;
+    border-color: #0f172a;
   }
 
   .create-btn {
     width: 100%;
-    padding: 11px;
-    background: #2563eb;
-    color: white;
-    border: none;
-    border-radius: 10px;
-    font-weight: 600;
-    font-size: 14px;
+    padding: 10px;
+    background: #0f172a;
+    color: #ffffff;
+    border: 1px solid #0f172a;
+    border-radius: 2px;
+    font-weight: 700;
+    font-size: 12px;
+    letter-spacing: 0.05em;
     cursor: pointer;
+    margin-top: 6px;
   }
 
   .create-btn:disabled {
-    opacity: 0.6;
+    opacity: 0.5;
     cursor: not-allowed;
   }
 
@@ -261,16 +265,28 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 12px;
+    margin-bottom: 14px;
+    border-bottom: 1px solid #f1f5f9;
+    padding-bottom: 10px;
+  }
+
+  .list-header .card-title {
+    margin: 0;
   }
 
   .small-btn {
-    background: #f1f5f9;
+    background: #f8fafc;
     border: 1px solid #cbd5e1;
     padding: 5px 10px;
-    border-radius: 6px;
-    font-size: 12px;
+    border-radius: 2px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #334155;
     cursor: pointer;
+  }
+
+  .small-btn:hover {
+    background: #f1f5f9;
   }
 
   .table-wrap {
@@ -285,31 +301,36 @@
   }
 
   th {
-    padding: 10px 8px;
+    padding: 9px 10px;
     background: #f8fafc;
-    color: #64748b;
-    font-weight: 600;
-    border-bottom: 1px solid #e2e8f0;
+    color: #475569;
+    font-weight: 700;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    border-bottom: 1px solid #cbd5e1;
   }
 
   td {
-    padding: 12px 8px;
-    border-bottom: 1px solid #f1f5f9;
+    padding: 10px;
+    border-bottom: 1px solid #e2e8f0;
     color: #1e293b;
+    font-size: 13px;
   }
 
   code {
     background: #f1f5f9;
     padding: 2px 6px;
-    border-radius: 4px;
+    border-radius: 2px;
     font-size: 12px;
+    color: #0f172a;
   }
 
   .role-badge {
-    background: #dbeafe;
-    color: #1e40af;
-    padding: 3px 8px;
-    border-radius: 999px;
+    background: #f1f5f9;
+    color: #0f172a;
+    padding: 2px 6px;
+    border-radius: 2px;
+    border: 1px solid #cbd5e1;
     font-size: 11px;
     font-weight: 700;
   }
@@ -317,43 +338,47 @@
   .status-pill {
     font-size: 11px;
     font-weight: 700;
-    padding: 3px 8px;
-    border-radius: 999px;
+    padding: 2px 6px;
+    border-radius: 2px;
     background: #f1f5f9;
     color: #64748b;
   }
 
   .status-pill.active {
     background: #dcfce7;
-    color: #15803d;
+    color: #166534;
   }
 
   .empty-state {
     text-align: center;
     padding: 32px 16px;
     color: #64748b;
+    font-size: 13px;
   }
 
   .empty-state p {
-    font-weight: 600;
+    font-weight: 700;
     margin: 0 0 4px;
-    color: #334155;
+    color: #0f172a;
   }
 
-  .alert {
+  .gov-alert {
     padding: 10px 14px;
-    border-radius: 8px;
+    border-radius: 4px;
     font-size: 13px;
-    margin-bottom: 16px;
+    font-weight: 500;
+    border: 1px solid transparent;
   }
 
-  .alert.error {
+  .gov-alert.danger {
     background: #fef2f2;
-    color: #dc2626;
+    border-color: #fecaca;
+    color: #991b1b;
   }
 
-  .alert.success {
+  .gov-alert.success {
     background: #f0fdf4;
-    color: #16a34a;
+    border-color: #bbf7d0;
+    color: #166534;
   }
 </style>

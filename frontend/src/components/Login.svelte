@@ -21,7 +21,6 @@
     }
   }
 
-  // Hızlı test için alanları otomatik dolduran yardımcı butonlar
   function fillAdmin() {
     email = 'admin1@isaretle.org';
     password = 'AdminPassword123!';
@@ -39,11 +38,13 @@
 </script>
 
 <div class="card">
-  <h3>Giriş Yap</h3>
-  <p class="desc">Kullanıcı, Hakem veya Yönetici hesabınızla giriş yapın.</p>
+  <div class="card-header">
+    <h3>Kullanıcı Oturumu</h3>
+    <p class="desc">Sistemde kayıtlı e-posta ve şifrenizi giriniz.</p>
+  </div>
 
   {#if error}
-    <div class="alert error">{error}</div>
+    <div class="gov-alert error">{error}</div>
   {/if}
 
   <form on:submit|preventDefault={handleLogin}>
@@ -52,14 +53,14 @@
       <input
         id="login-email"
         type="email"
-        placeholder="ornek@isaretle.org"
+        placeholder="ornek@kurum.org"
         bind:value={email}
         required
       />
     </div>
 
     <div class="form-group">
-      <label for="login-password">Şifre</label>
+      <label for="login-password">Giriş Şifresi</label>
       <input
         id="login-password"
         type="password"
@@ -70,38 +71,46 @@
     </div>
 
     <button type="submit" class="primary-btn" disabled={loading}>
-      {loading ? 'Giriş Yapılıyor...' : 'Giriş Yap'}
+      {loading ? 'Doğrulanıyor...' : 'Giriş Yap'}
     </button>
   </form>
 
   <div class="quick-fill">
-    <span>Hızlı Test Butonları:</span>
+    <span class="quick-label">Örnek Hesaplar:</span>
     <div class="quick-btns">
-      <button type="button" class="chip-btn" on:click={fillUser}>👤 Kullanıcı (User) Doldur</button>
-      <button type="button" class="chip-btn" on:click={fillAdmin}>👑 Admin 1 Doldur</button>
-      <button type="button" class="chip-btn" on:click={fillReferee}>⚖️ Hakem 1 Doldur</button>
+      <button type="button" class="chip-btn" on:click={fillUser}>Katılımcı</button>
+      <button type="button" class="chip-btn" on:click={fillReferee}>Hakem</button>
+      <button type="button" class="chip-btn" on:click={fillAdmin}>Yönetici</button>
     </div>
   </div>
 </div>
 
 <style>
   .card {
-    background: white;
-    padding: 28px;
-    border-radius: 16px;
-    border: 1px solid #e2e8f0;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.04);
+    background: #ffffff;
+    padding: 24px;
+    border-radius: 4px;
+    border: 1px solid #cbd5e1;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  }
+
+  .card-header {
+    margin-bottom: 20px;
+    border-bottom: 1px solid #e2e8f0;
+    padding-bottom: 12px;
   }
 
   h3 {
-    margin: 0 0 6px;
-    font-size: 20px;
+    margin: 0 0 4px;
+    font-size: 16px;
+    font-weight: 700;
     color: #0f172a;
+    letter-spacing: -0.01em;
   }
 
   .desc {
-    margin: 0 0 20px;
-    font-size: 14px;
+    margin: 0;
+    font-size: 13px;
     color: #64748b;
   }
 
@@ -113,35 +122,44 @@
   }
 
   label {
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 600;
     color: #334155;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
   }
 
   input {
-    padding: 10px 14px;
-    border-radius: 10px;
+    padding: 9px 12px;
+    border-radius: 4px;
     border: 1px solid #cbd5e1;
     font-size: 14px;
+    color: #0f172a;
+    background: #ffffff;
     outline: none;
-    transition: border-color 0.2s;
+    transition: border-color 0.15s;
   }
 
   input:focus {
-    border-color: #3b82f6;
+    border-color: #0f172a;
+    box-shadow: 0 0 0 1px #0f172a;
   }
 
   .primary-btn {
     width: 100%;
-    padding: 12px;
-    background: #172033;
-    color: white;
-    border: none;
-    border-radius: 10px;
+    padding: 11px;
+    background: #0f172a;
+    color: #ffffff;
+    border: 1px solid #0f172a;
+    border-radius: 4px;
     font-weight: 600;
-    font-size: 15px;
+    font-size: 14px;
     cursor: pointer;
-    transition: opacity 0.2s;
+    transition: background-color 0.15s;
+  }
+
+  .primary-btn:hover:not(:disabled) {
+    background: #1e293b;
   }
 
   .primary-btn:disabled {
@@ -149,31 +167,20 @@
     cursor: not-allowed;
   }
 
-  .alert {
-    padding: 10px 14px;
-    border-radius: 8px;
-    font-size: 13px;
-    margin-bottom: 16px;
-  }
-
-  .alert.error {
-    background: #fef2f2;
-    color: #dc2626;
-    border: 1px solid #fecaca;
-  }
-
   .quick-fill {
     margin-top: 20px;
     padding-top: 16px;
-    border-top: 1px dashed #e2e8f0;
+    border-top: 1px solid #e2e8f0;
   }
 
-  .quick-fill span {
-    font-size: 12px;
+  .quick-label {
+    font-size: 11px;
     color: #64748b;
     display: block;
     margin-bottom: 8px;
     font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
   }
 
   .quick-btns {
@@ -182,17 +189,21 @@
   }
 
   .chip-btn {
-    background: #f1f5f9;
+    flex: 1;
+    background: #f8fafc;
     border: 1px solid #cbd5e1;
-    padding: 6px 10px;
-    border-radius: 6px;
+    padding: 6px 8px;
+    border-radius: 4px;
     font-size: 12px;
     font-weight: 600;
     color: #334155;
     cursor: pointer;
+    text-align: center;
+    transition: background-color 0.15s, border-color 0.15s;
   }
 
   .chip-btn:hover {
     background: #e2e8f0;
+    border-color: #94a3b8;
   }
 </style>

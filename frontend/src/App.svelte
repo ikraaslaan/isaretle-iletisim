@@ -25,24 +25,29 @@
   }
 </script>
 
-<main class="container">
+<main class="app-root">
   <Navbar />
 
   {#if !$user}
-    <!-- Giriş Yapılmamışsa: Giriş ve Kayıt Ekranları -->
+    <!-- Giriş Yapılmamışsa: Resmi Giriş ve Kayıt Ekranı -->
     <div class="auth-wrapper">
+      <div class="auth-header">
+        <h1>Sisteme Giriş</h1>
+        <p>Veri toplama ve doğrulama portalına erişmek için kimliğinizi doğrulayınız.</p>
+      </div>
+
       <div class="tab-buttons">
         <button
           class="tab-btn {activeTab === 'login' ? 'active' : ''}"
           on:click={() => (activeTab = 'login')}
         >
-          Giriş Yap
+          Kullanıcı Girişi
         </button>
         <button
           class="tab-btn {activeTab === 'register' ? 'active' : ''}"
           on:click={() => (activeTab = 'register')}
         >
-          Yeni Kayıt
+          Yeni Hesap Oluştur
         </button>
       </div>
 
@@ -53,10 +58,10 @@
       {/if}
     </div>
   {:else}
-    <!-- Giriş Yapılmışsa: Rol Panelleri ve Profil -->
-    <div class="dashboard">
+    <!-- Giriş Yapılmışsa: Tam Ekran Rol Panelleri -->
+    <div class="dashboard-container">
       {#if $user.role === 'contributor'}
-        <!-- Katılımcı (User) Arayüzü -->
+        <!-- Katılımcı Arayüzü -->
         <UserStats bind:this={statsComponent} bind:pendingCount />
         <UserUpload {pendingCount} on:uploaded={handleUploadSuccess} />
         <UserSubmissionsTable bind:this={tableComponent} on:changed={handleUploadSuccess} />
@@ -64,7 +69,7 @@
         <!-- Hakem Paneli -->
         <RefereeDashboard />
       {:else if $user.role === 'admin'}
-        <!-- Admin Yönetim Paneli ve Hakem Denetleme -->
+        <!-- Yönetim Paneli -->
         <AdminReferees />
         <RefereeDashboard />
       {/if}
@@ -76,47 +81,72 @@
 </main>
 
 <style>
-  .container {
-    max-width: 960px;
-    margin: 0 auto;
-    padding: 32px 16px 64px;
+  .app-root {
+    width: 100%;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    background-color: #f8fafc;
+  }
+
+  .dashboard-container {
+    width: 100%;
+    max-width: 100%;
+    padding: 0 24px 48px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
   }
 
   .auth-wrapper {
     max-width: 440px;
-    margin: 20px auto 0;
+    width: 100%;
+    margin: 40px auto 60px;
+    padding: 0 16px;
+  }
+
+  .auth-header {
+    text-align: center;
+    margin-bottom: 24px;
+  }
+
+  .auth-header h1 {
+    font-size: 22px;
+    font-weight: 700;
+    color: #0f172a;
+    letter-spacing: -0.02em;
+    margin-bottom: 6px;
+  }
+
+  .auth-header p {
+    font-size: 13px;
+    color: #64748b;
   }
 
   .tab-buttons {
     display: flex;
     background: #e2e8f0;
-    padding: 4px;
-    border-radius: 12px;
+    padding: 3px;
+    border-radius: 6px;
     margin-bottom: 16px;
   }
 
   .tab-btn {
     flex: 1;
-    padding: 10px;
+    padding: 9px 12px;
     border: none;
     background: transparent;
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 600;
-    color: #64748b;
-    border-radius: 8px;
+    color: #475569;
+    border-radius: 4px;
     cursor: pointer;
-    transition: all 0.2s;
+    transition: background-color 0.15s, color 0.15s;
   }
 
   .tab-btn.active {
-    background: white;
+    background: #ffffff;
     color: #0f172a;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
-  }
-
-  .dashboard {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
   }
 </style>

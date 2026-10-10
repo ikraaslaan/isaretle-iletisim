@@ -42,7 +42,6 @@
     errorMsg = '';
     try {
       batches = await getRefereeBatches();
-      // Eğer halihazırda bize kilitli bir kullanıcı varsa otomatik aktif incelemeye alabiliriz
       const myLocked = batches.find((b) => b.is_locked_to_me);
       if (myLocked && !activeUser) {
         await selectBatchForReview(myLocked.user_id, false);
@@ -61,7 +60,7 @@
     try {
       blacklistedUsers = await getBlacklistedUsers();
     } catch (err) {
-      errorMsg = err.message || 'Kara liste kullanıcıları alınamadı.';
+      errorMsg = err.message || 'Kara liste kayıtları alınamadı.';
     } finally {
       loadingBlacklist = false;
     }
@@ -114,14 +113,12 @@
     errorMsg = '';
     try {
       const resp = await reviewSubmissionByReferee(currentSub.id, decision, reviewNote);
-      successMsg = `Karar kaydedildi! Kullanıcının yeni kredi puanı: ${resp.new_reputation_score?.toFixed(2)}`;
+      successMsg = `Karar kaydedildi. Güncel kullanıcı kredi notu: ${resp.new_reputation_score?.toFixed(2)}`;
       
-      // Kullanıcı puanını güncelle
       if (activeUser) {
         activeUser.reputation_score = resp.new_reputation_score;
       }
 
-      // İncelenen fotoğrafı listeden çıkar
       activeSubmissions = activeSubmissions.filter((_, idx) => idx !== currentSubIndex);
       reviewNote = '';
 
@@ -129,9 +126,8 @@
         currentSubIndex = Math.max(0, activeSubmissions.length - 1);
       }
 
-      // Kullanıcının tüm fotoğrafları bittiyse tebrik et ve havuza dön
       if (activeSubmissions.length === 0) {
-        alert('Tebrikler! Bu kullanıcının tüm bekleyen fotoğraflarını incelediniz.');
+        alert('Bu kullanıcının tüm bekleyen fotoğrafları incelendi.');
         activeUser = null;
         activeTab = 'batches';
         await loadBatches();
@@ -147,7 +143,7 @@
   async function handleFlagSpam() {
     if (!activeUser) return;
     if (!spamReason.trim()) {
-      alert('Lütfen spama sevk etme gerekçesini yazınız.');
+      alert('Lütfen sevk gerekçesini belirtiniz.');
       return;
     }
 
@@ -155,7 +151,7 @@
     errorMsg = '';
     try {
       await flagUserAsSpam(activeUser.id, spamReason.trim());
-      alert(`Kullanıcı (${activeUser.full_name}) başarıyla Kara Liste oylamasına sevk edildi!`);
+      alert(`Kullanıcı (${activeUser.full_name}) Kara Liste oylamasına sevk edildi.`);
       showSpamModal = false;
       spamReason = '';
       activeUser = null;
@@ -177,10 +173,10 @@
     errorMsg = '';
     try {
       await voteBlacklistUser(userId, vote, reason);
-      successMsg = 'Oyunuz başarıyla kaydedildi!';
+      successMsg = 'Oyunuz kaydedildi.';
       await loadBlacklist();
     } catch (err) {
-      errorMsg = err.message || 'Oy kullanılırken hata oluştu.';
+      errorMsg = err.message || 'Oy işlemi gerçekleştirilemedi.';
     } finally {
       votingUser = null;
     }
@@ -200,33 +196,32 @@
 </script>
 
 <div class="referee-dashboard">
-  <!-- Başlık ve Sekmeler -->
+  <!-- Başlık -->
   <div class="panel-header">
-    <div class="header-left">
-      <div class="badge-icon">⚖️</div>
-      <div>
-        <h2>Hakem Değerlendirme Paneli</h2>
-        <p class="subtitle">İşaret dili fotoğraflarını inceleyin, kredi puanını yönetin ve kara liste oylamalarına katılın.</p>
+    <div class="header-main">
+      <div class="header-titles">
+        <h2>HAKEM DEĞERLENDİRME VE DOĞRULAMA PANELİ</h2>
+        <p class="subtitle">Katılımcı veri paketlerini inceleyin, standartlara uygunluk kararı verin ve kara liste oylamalarını yönetin.</p>
       </div>
     </div>
   </div>
 
   <!-- Bildirim Mesajları -->
   {#if errorMsg}
-    <div class="alert error">⚠️ {errorMsg}</div>
+    <div class="gov-alert danger">{errorMsg}</div>
   {/if}
   {#if successMsg}
-    <div class="alert success">✅ {successMsg}</div>
+    <div class="gov-alert success">{successMsg}</div>
   {/if}
 
-  <!-- Sekme Butonları -->
+  <!-- Sekmeler -->
   <div class="nav-tabs">
     <button
       type="button"
       class="tab-btn {activeTab === 'batches' ? 'active' : ''}"
       on:click={() => handleTabChange('batches')}
     >
-      📥 İnceleme Havuzu
+      İNCELEME HAVUZU
       {#if batches.length > 0}
         <span class="count-pill">{batches.length}</span>
       {/if}
@@ -238,7 +233,7 @@
       on:click={() => handleTabChange('review')}
       disabled={!activeUser}
     >
-      🔍 Aktif İnceleme
+      AKTİF İNCELEME
       {#if activeSubmissions.length > 0}
         <span class="count-pill active-pill">{activeSubmissions.length}</span>
       {/if}
@@ -249,31 +244,27 @@
       class="tab-btn {activeTab === 'blacklist' ? 'active' : ''}"
       on:click={() => handleTabChange('blacklist')}
     >
-      🚨 Kara Liste & Oylama
+      KARA LİSTE VE OYLAMA
       {#if blacklistedUsers.length > 0}
         <span class="count-pill danger-pill">{blacklistedUsers.length}</span>
       {/if}
     </button>
   </div>
 
-  <!-- SEKME 1: İNCELEME HAVUZU (KULLANICI PAKETLERİ) -->
+  <!-- SEKME 1: İNCELEME HAVUZU -->
   {#if activeTab === 'batches'}
     <div class="tab-content">
-      <div class="info-card">
-        <span class="info-icon">💡</span>
-        <div class="info-text">
-          <strong>Kullanıcı Paketi Kuralı:</strong> Bir kullanıcının yüklediği tüm fotoğraflar paylaştırılmadan <strong>tek bir hakeme</strong> atanır. 
-          <em>"İncelemeye Başla"</em> dediğinizde o kullanıcının tüm bekleyen fotoğrafları size rezerve edilir ve diğer hakemler göremez.
-        </div>
+      <div class="info-banner">
+        <strong>Atama Prosedürü:</strong> Bir katılımcının tüm gönderileri bütünlük açısından tek bir hakeme zimmetlenir.
+        İnceleme başlatıldığında ilgili paket diğer hakemlere kilitlenir.
       </div>
 
       {#if loadingBatches}
-        <div class="loading-state">Kullanıcı havuzu taranıyor...</div>
+        <div class="loading-state">İnceleme havuzu sorgulanıyor...</div>
       {:else if batches.length === 0}
         <div class="empty-state">
-          <span class="empty-icon">🎉</span>
-          <p>İncelenmeyi bekleyen kullanıcı fotoğrafı bulunmuyor.</p>
-          <span class="empty-sub">Katılımcılar yeni işaret fotoğrafları yükledikçe burada listelenecektir.</span>
+          <p class="empty-title">Bekleyen İnceleme Paketi Bulunmuyor</p>
+          <span class="empty-sub">Katılımcılar yeni veri yüklediğinde paketler bu ekranda listelenecektir.</span>
         </div>
       {:else}
         <div class="batches-grid">
@@ -284,24 +275,24 @@
                   <h4 class="user-name">{b.full_name}</h4>
                   <span class="user-email">{b.email}</span>
                 </div>
-                <div class="reputation-tag {b.reputation_score >= 50 ? 'good' : b.reputation_score > 0 ? 'medium' : 'danger'}">
-                  ★ {b.reputation_score.toFixed(2)} Puan
+                <div class="reputation-tag">
+                  KREDİ NOTU: {b.reputation_score.toFixed(2)}
                 </div>
               </div>
 
               <div class="batch-body">
                 <div class="stat-row">
-                  <span class="stat-label">Bekleyen Fotoğraf:</span>
-                  <span class="stat-val highlight">{b.pending_submissions_count} Adet</span>
+                  <span class="stat-label">Bekleyen Gönderi:</span>
+                  <span class="stat-val">{b.pending_submissions_count} Adet</span>
                 </div>
                 <div class="stat-row">
-                  <span class="stat-label">Kilit Durumu:</span>
+                  <span class="stat-label">Durum:</span>
                   {#if b.is_locked_to_me}
-                    <span class="status-tag mine">🔒 Size Kilitli</span>
+                    <span class="status-tag mine">SİZE REZERVE</span>
                   {:else if b.assigned_referee_id}
-                    <span class="status-tag locked">🔒 {b.assigned_referee_name || 'Başka Hakem'}</span>
+                    <span class="status-tag locked">REZERVE: {b.assigned_referee_name || 'HAKEM'}</span>
                   {:else}
-                    <span class="status-tag open">🟢 İncelemeye Açık</span>
+                    <span class="status-tag open">İNCELEMEYE AÇIK</span>
                   {/if}
                 </div>
               </div>
@@ -309,18 +300,18 @@
               <div class="batch-footer">
                 {#if b.is_locked_to_me}
                   <button class="btn-action primary" on:click={() => selectBatchForReview(b.user_id, false)}>
-                    ▶️ İncelemeye Devam Et
+                    İncelemeye Devam Et
                   </button>
-                  <button class="btn-action release" on:click={() => handleReleaseBatch(b.user_id)}>
-                    🔓 Havuza Bırak
+                  <button class="btn-action secondary" on:click={() => handleReleaseBatch(b.user_id)}>
+                    Havuza İade Et
                   </button>
                 {:else if b.assigned_referee_id}
                   <button class="btn-action disabled" disabled>
-                    İncelemede
+                    İnceleme Aşamasında
                   </button>
                 {:else}
                   <button class="btn-action start" on:click={() => selectBatchForReview(b.user_id, true)}>
-                    🚀 İncelemeye Başla ({b.pending_submissions_count} Fotoğraf)
+                    İncelemeye Başla ({b.pending_submissions_count} Görsel)
                   </button>
                 {/if}
               </div>
@@ -335,33 +326,33 @@
     <div class="tab-content">
       {#if !activeUser || activeSubmissions.length === 0}
         <div class="empty-state">
-          <p>Şu anda incelenen bir kullanıcı paketi yok.</p>
-          <button class="btn-action primary" on:click={() => handleTabChange('batches')}>
-            Havuzdan Kullanıcı Seç
+          <p class="empty-title">Aktif İnceleme Paketi Seçilmedi</p>
+          <button class="btn-action start" on:click={() => handleTabChange('batches')}>
+            Havuzdan Paket Seç
           </button>
         </div>
       {:else}
-        <!-- Aktif Kullanıcı Özeti ve İlerleme -->
+        <!-- Üst Bilgi Barı -->
         <div class="review-top-bar">
           <div class="user-summary">
             <div>
-              <span class="sub-label">İncelenen Katılımcı:</span>
-              <h3>{activeUser.full_name} <span class="email-muted">({activeUser.email})</span></h3>
+              <span class="sub-label">KATILIMCI</span>
+              <h3 class="user-heading">{activeUser.full_name} <span class="email-muted">({activeUser.email})</span></h3>
             </div>
-            <div class="score-badge {activeUser.reputation_score >= 50 ? 'good' : 'warning'}">
-              Kredi Notu: <strong>{activeUser.reputation_score.toFixed(2)}</strong>
+            <div class="score-badge">
+              KREDİ NOTU: <strong>{activeUser.reputation_score.toFixed(2)}</strong>
             </div>
           </div>
 
           <div class="review-controls-right">
-            <span class="progress-badge">Fotoğraf {currentSubIndex + 1} / {activeSubmissions.length}</span>
+            <span class="progress-badge">Kayıt: {currentSubIndex + 1} / {activeSubmissions.length}</span>
             <button class="btn-release-text" on:click={() => handleReleaseBatch(activeUser.id)}>
-              🔓 Havuza Bırak
+              Havuza İade Et
             </button>
           </div>
         </div>
 
-        <!-- Fotoğraf ve Değerlendirme Alanı -->
+        <!-- Değerlendirme Alanı -->
         {#if activeSubmissions[currentSubIndex]}
           {@const sub = activeSubmissions[currentSubIndex]}
           <div class="review-main-card">
@@ -371,35 +362,34 @@
                 type="button"
                 class="photo-btn"
                 on:click={() => (previewImage = sub.image_url)}
-                title="Büyütmek için tıklayın"
+                title="Görseli büyütmek için tıklayınız"
               >
                 <img src={sub.image_url} alt={sub.sign_label} class="review-image" />
-                <span class="zoom-hint">🔍 Fotoğrafı Büyüt</span>
+                <span class="zoom-hint">Tam Boyutta Görüntüle</span>
               </button>
             </div>
 
-            <!-- Sağ: Bilgiler, AI Tespiti ve Karar Butonları -->
+            <!-- Sağ: Panel Bilgileri ve Karar Butonları -->
             <div class="review-sidebar">
               <div class="sign-title-box">
-                <span class="tag-label">İşaret Dili Hareketi:</span>
+                <span class="tag-label">İŞARET DİLİ HAREKETİ</span>
                 <h1 class="sign-title">{sub.sign_label}</h1>
               </div>
 
-
-              <!-- Hakem Notu Girişi -->
+              <!-- Hakem Notu -->
               <div class="note-input-group">
-                <label for="review-note">Hakem Notu / Açıklama (İsteğe bağlı):</label>
+                <label for="review-note">Hakem Açıklaması / İnceleme Notu (İsteğe Bağlı):</label>
                 <textarea
                   id="review-note"
-                  rows="2"
+                  rows="3"
                   bind:value={reviewNote}
-                  placeholder="Red veya alakasız durumlarda kullanıcıya gerekçe belirtebilirsiniz..."
+                  placeholder="Red veya alakasız durumlarda açıklayıcı gerekçe yazabilirsiniz..."
                 ></textarea>
               </div>
 
               <!-- Karar Butonları -->
               <div class="decision-section">
-                <span class="decision-label">Hakem Kararı:</span>
+                <span class="decision-label">HAKEM DEĞERLENDİRME KARARI</span>
                 <div class="decision-buttons">
                   <button
                     type="button"
@@ -407,11 +397,8 @@
                     disabled={reviewing}
                     on:click={() => handleReview('approved')}
                   >
-                    <span class="icon">✅</span>
-                    <span class="btn-text">
-                      <strong>Onayla</strong>
-                      <small>+0.25 Kredi</small>
-                    </span>
+                    <span class="btn-title">ONAYLA</span>
+                    <span class="btn-sub">+0.25 Kredi</span>
                   </button>
 
                   <button
@@ -420,11 +407,8 @@
                     disabled={reviewing}
                     on:click={() => handleReview('rejected')}
                   >
-                    <span class="icon">❌</span>
-                    <span class="btn-text">
-                      <strong>Reddet</strong>
-                      <small>0 Puan (Etkisiz)</small>
-                    </span>
+                    <span class="btn-title">REDDET</span>
+                    <span class="btn-sub">Puan Etkisiz</span>
                   </button>
 
                   <button
@@ -433,23 +417,20 @@
                     disabled={reviewing}
                     on:click={() => handleReview('irrelevant')}
                   >
-                    <span class="icon">🚫</span>
-                    <span class="btn-text">
-                      <strong>Alakasız Görsel</strong>
-                      <small>-10.00 Puan</small>
-                    </span>
+                    <span class="btn-title">ALAKASIZ GÖRSEL</span>
+                    <span class="btn-sub">-10.00 Kredi</span>
                   </button>
                 </div>
               </div>
 
-              <!-- Tehlikeli Alan: Spama Sevk Etme -->
+              <!-- Spama Sevk Etme -->
               <div class="spam-danger-box">
                 <button
                   type="button"
                   class="btn-flag-spam"
                   on:click={() => (showSpamModal = true)}
                 >
-                  🚨 Kullanıcıyı Spama Gönder (Kara Liste Oylaması)
+                  Kullanıcıyı Kara Liste Oylamasına Sevk Et
                 </button>
               </div>
             </div>
@@ -461,21 +442,17 @@
   <!-- SEKME 3: KARA LİSTE & ORTAK HAKEM OYLAMASI -->
   {:else if activeTab === 'blacklist'}
     <div class="tab-content">
-      <div class="info-card warning">
-        <span class="info-icon">⚖️</span>
-        <div class="info-text">
-          <strong>Ortak Hakem Oylaması:</strong> Kredi puanı 0'ın altına düşen veya bir hakem tarafından spama sevk edilen kullanıcılar burada listelenir.
-          Hakemlerin çoğunluğu (%50+) "Sistemden At" dediğinde kullanıcı sistemden kalıcı olarak banlanır.
-        </div>
+      <div class="info-banner warning">
+        <strong>Kurul Oylama Kuralı:</strong> Kredi puanı 0 altına düşen veya hakem tarafından sevk edilen kullanıcılar bu listede yer alır.
+        Salt çoğunluk (%50 üzeri) sağlandığında kullanıcının sistem erişimi sonlandırılır.
       </div>
 
       {#if loadingBlacklist}
-        <div class="loading-state">Kara liste kayıtları yükleniyor...</div>
+        <div class="loading-state">Kara liste kayıtları taranıyor...</div>
       {:else if blacklistedUsers.length === 0}
         <div class="empty-state">
-          <span class="empty-icon">🛡️</span>
-          <p>Oylaması devam eden kara liste kullanıcısı bulunmuyor.</p>
-          <span class="empty-sub">Tüm katılımcıların kredi notu sağlıklı ve sistem güvenliği yüksek düzeyde.</span>
+          <p class="empty-title">Aktif Kara Liste Kaydı Bulunmuyor</p>
+          <span class="empty-sub">Tüm katılımcıların kredi puanı ve doğrulama geçmişi mevzuat sınırları dahilindedir.</span>
         </div>
       {:else}
         <div class="blacklist-list">
@@ -485,18 +462,18 @@
                 <div>
                   <h3 class="bl-user-name">{bl.full_name} <span class="email-muted">({bl.email})</span></h3>
                   <div class="bl-reason-box">
-                    <strong>Sevk Sebebi:</strong> {bl.blacklisted_reason || 'Düşük kredi notu / Spam şüphesi'}
+                    <strong>Sevk Gerekçesi:</strong> {bl.blacklisted_reason || 'Kredi notu yetersizliği / Kural ihlali'}
                   </div>
                 </div>
-                <div class="bl-score-tag danger">
-                  Kredi Notu: {bl.reputation_score.toFixed(2)}
+                <div class="bl-score-tag">
+                  KREDİ NOTU: {bl.reputation_score.toFixed(2)}
                 </div>
               </div>
 
               <!-- Örnek Fotoğraflar -->
               {#if bl.submissions && bl.submissions.length > 0}
                 <div class="bl-photos-preview">
-                  <span class="preview-title">Kullanıcının Son Yüklemeleri:</span>
+                  <span class="preview-title">Son Yüklenen Görsel Kayıtları:</span>
                   <div class="preview-thumbs">
                     {#each bl.submissions as s}
                       <button
@@ -513,17 +490,17 @@
                 </div>
               {/if}
 
-              <!-- Oylama Durumu ve Bar -->
+              <!-- Oylama Durumu -->
               <div class="vote-status-bar-wrap">
                 <div class="vote-numbers">
-                  <span class="vote-stat ban">🚫 {bl.ban_votes_count} Ban Oyu</span>
-                  <span class="vote-stat forgive">✅ {bl.forgive_votes_count} Af Oyu</span>
-                  <span class="vote-stat total">👥 Toplam Hakem: {bl.total_referees_count} (Gereken Çoğunluk: {Math.floor(bl.total_referees_count / 2) + 1})</span>
+                  <span class="vote-stat ban">İhraç Oyu: {bl.ban_votes_count}</span>
+                  <span class="vote-stat forgive">Af Oyu: {bl.forgive_votes_count}</span>
+                  <span class="vote-stat total">Toplam Hakem: {bl.total_referees_count} (Gereken Salt Çoğunluk: {Math.floor(bl.total_referees_count / 2) + 1})</span>
                 </div>
                 <div class="progress-track">
                   <div
                     class="progress-fill ban"
-                    style="width: {(bl.ban_votes_count / bl.total_referees_count) * 100}%;"
+                    style="width: {(bl.ban_votes_count / (bl.total_referees_count || 1)) * 100}%;"
                   ></div>
                 </div>
               </div>
@@ -532,18 +509,17 @@
               <div class="voting-action-box">
                 {#if bl.current_user_vote}
                   <div class="my-vote-indicator">
-                    <span>Sizin Oyunuz:</span>
-                    <strong class="vote-text {bl.current_user_vote === 'ban' ? 'ban' : 'forgive'}">
-                      {bl.current_user_vote === 'ban' ? '🚫 Sistemden At (Ban)' : '✅ Affet'}
+                    <span>Mevcut Tercihiniz:</span>
+                    <strong class="vote-text {bl.current_user_vote}">
+                      {bl.current_user_vote === 'ban' ? 'SİSTEMDEN İHRAÇ' : 'AFFET VE SIFIRLA'}
                     </strong>
-                    <span class="vote-update-hint">(Dilerseniz aşağıdaki butonlarla oyunuzu değiştirebilirsiniz)</span>
                   </div>
                 {/if}
 
                 <div class="vote-inputs">
                   <input
                     type="text"
-                    placeholder="Oy verme gerekçeniz (isteğe bağlı)..."
+                    placeholder="Gerekçe açıklaması (isteğe bağlı)..."
                     bind:value={voteReason[bl.user_id]}
                     class="vote-reason-input"
                   />
@@ -554,7 +530,7 @@
                       disabled={votingUser === bl.user_id}
                       on:click={() => handleVoteBlacklist(bl.user_id, 'ban')}
                     >
-                      🚫 Sistemden At
+                      Sistemden İhraç Et
                     </button>
                     <button
                       type="button"
@@ -562,7 +538,7 @@
                       disabled={votingUser === bl.user_id}
                       on:click={() => handleVoteBlacklist(bl.user_id, 'forgive')}
                     >
-                      ✅ Affet (50 Puana Sıfırla)
+                      Affet (50 Puana Sıfırla)
                     </button>
                   </div>
                 </div>
@@ -588,7 +564,10 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <div class="modal-content" on:click|stopPropagation>
-      <button class="modal-close" on:click={() => (previewImage = null)}>✕</button>
+      <div class="modal-bar">
+        <span>GÖRSEL ÖN İZLEME</span>
+        <button class="modal-close" on:click={() => (previewImage = null)}>KAPAT</button>
+      </div>
       <img src={previewImage} alt="Fotoğraf Detayı" class="modal-img" />
     </div>
   </div>
@@ -608,8 +587,8 @@
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <div class="modal-content spam-modal" on:click|stopPropagation>
       <div class="spam-modal-header">
-        <h3>🚨 Kullanıcıyı Spama Sevk Et</h3>
-        <p><strong>{activeUser.full_name}</strong> adlı kullanıcıyı doğrudan Kara Liste oylamasına sevk etmek üzeresiniz.</p>
+        <h3>KARA LİSTE SEVK İŞLEMİ</h3>
+        <p><strong>{activeUser.full_name}</strong> adlı katılımcı doğrudan kurul oylamasına sevk edilecektir.</p>
       </div>
 
       <div class="spam-modal-body">
@@ -618,16 +597,16 @@
           id="spam-reason"
           rows="3"
           bind:value={spamReason}
-          placeholder="Örn: Sürekli kasti boş görsel yükleme, uygunsuz içerik vb."
+          placeholder="Uygunsuz içerik, kasti sahte veri yükleme veya sistem kural ihlali..."
         ></textarea>
       </div>
 
       <div class="spam-modal-actions">
         <button type="button" class="btn-cancel" on:click={() => (showSpamModal = false)} disabled={spamming}>
-          Vazgeç
+          İptal
         </button>
         <button type="button" class="btn-confirm-spam" on:click={handleFlagSpam} disabled={spamming}>
-          {spamming ? 'Sevk Ediliyor...' : 'Spama Gönder & Ban Oyu Ver'}
+          {spamming ? 'İşleniyor...' : 'Sevk Et ve İhraç Oyu Ver'}
         </button>
       </div>
     </div>
@@ -636,174 +615,194 @@
 
 <style>
   .referee-dashboard {
-    max-width: 1040px;
-    margin: 0 auto;
+    width: 100%;
     display: flex;
     flex-direction: column;
-    gap: 20px;
-  }
-
-  .panel-header {
-    background: white;
-    padding: 24px 28px;
-    border-radius: 16px;
-    border: 1px solid #e2e8f0;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.03);
-  }
-
-  .header-left {
-    display: flex;
-    align-items: center;
     gap: 16px;
   }
 
-  .badge-icon {
-    font-size: 38px;
-    line-height: 1;
+  .panel-header {
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    padding: 16px 20px;
   }
 
-  h2 {
+  .header-main {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .header-titles h2 {
     margin: 0 0 4px;
-    font-size: 22px;
-    color: #0f172a;
+    font-size: 16px;
     font-weight: 700;
+    color: #0f172a;
+    letter-spacing: 0.04em;
   }
 
   .subtitle {
     margin: 0;
-    font-size: 14px;
+    font-size: 13px;
     color: #64748b;
   }
 
-  /* Sekme Butonları */
+  .gov-alert {
+    padding: 10px 14px;
+    border-radius: 4px;
+    font-size: 13px;
+    font-weight: 500;
+    border: 1px solid transparent;
+  }
+
+  .gov-alert.danger {
+    background: #fef2f2;
+    border-color: #fecaca;
+    color: #991b1b;
+  }
+
+  .gov-alert.success {
+    background: #f0fdf4;
+    border-color: #bbf7d0;
+    color: #166534;
+  }
+
   .nav-tabs {
     display: flex;
-    gap: 10px;
-    background: #f1f5f9;
-    padding: 6px;
-    border-radius: 12px;
+    gap: 8px;
+    border-bottom: 2px solid #e2e8f0;
+    padding-bottom: 0;
   }
 
   .tab-btn {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    background: transparent;
-    border: none;
-    padding: 12px 16px;
-    border-radius: 9px;
-    font-size: 14px;
-    font-weight: 600;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-bottom: none;
+    padding: 10px 18px;
+    border-radius: 4px 4px 0 0;
+    font-size: 13px;
+    font-weight: 700;
     color: #475569;
     cursor: pointer;
-    transition: all 0.2s ease;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: -2px;
   }
 
   .tab-btn:hover:not(:disabled) {
+    background: #f1f5f9;
     color: #0f172a;
-    background: rgba(255, 255, 255, 0.5);
   }
 
   .tab-btn.active {
-    background: white;
-    color: #0284c7;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+    background: #ffffff;
+    color: #0f172a;
+    border-color: #cbd5e1;
+    border-bottom: 2px solid #ffffff;
   }
 
   .tab-btn:disabled {
-    opacity: 0.5;
+    opacity: 0.45;
     cursor: not-allowed;
   }
 
   .count-pill {
-    background: #cbd5e1;
+    background: #e2e8f0;
     color: #334155;
-    padding: 2px 8px;
-    border-radius: 12px;
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 2px;
   }
 
   .count-pill.active-pill {
-    background: #0284c7;
-    color: white;
+    background: #0f172a;
+    color: #ffffff;
   }
 
   .count-pill.danger-pill {
-    background: #ef4444;
-    color: white;
+    background: #fee2e2;
+    color: #991b1b;
   }
 
-  /* Bilgilendirme Kutusu */
-  .info-card {
+  .tab-content {
     display: flex;
-    align-items: flex-start;
-    gap: 12px;
-    background: #f0fdf4;
-    border: 1px solid #bbf7d0;
-    padding: 14px 18px;
-    border-radius: 12px;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .info-banner {
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-left: 4px solid #0f172a;
+    padding: 12px 16px;
     font-size: 13px;
-    color: #166534;
-    line-height: 1.5;
-    margin-bottom: 18px;
+    color: #334155;
+    border-radius: 2px;
   }
 
-  .info-card.warning {
-    background: #fffbeb;
-    border-color: #fde68a;
-    color: #92400e;
+  .info-banner.warning {
+    border-left-color: #dc2626;
   }
 
-  .info-icon {
-    font-size: 20px;
-    line-height: 1;
+  .loading-state,
+  .empty-state {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 4px;
+    padding: 36px 20px;
+    text-align: center;
   }
 
-  /* Grid: Kullanıcı Paketleri */
+  .empty-title {
+    margin: 0 0 6px;
+    font-size: 15px;
+    font-weight: 700;
+    color: #1e293b;
+  }
+
+  .empty-sub {
+    font-size: 13px;
+    color: #64748b;
+  }
+
   .batches-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
     gap: 16px;
   }
 
   .batch-card {
-    background: white;
-    border: 1.5px solid #e2e8f0;
-    border-radius: 14px;
-    padding: 20px;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    padding: 16px;
     display: flex;
     flex-direction: column;
-    gap: 14px;
-    transition: all 0.2s ease;
-  }
-
-  .batch-card:hover {
-    border-color: #cbd5e1;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.04);
+    justify-content: space-between;
+    gap: 12px;
   }
 
   .batch-card.mine {
-    border-color: #38bdf8;
-    background: #f8fafc;
-  }
-
-  .batch-card.locked {
-    opacity: 0.75;
+    border-color: #0f172a;
+    background: #fcfcfd;
   }
 
   .batch-header {
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
-    gap: 10px;
+    gap: 8px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid #f1f5f9;
   }
 
   .user-name {
-    margin: 0 0 2px;
-    font-size: 16px;
+    margin: 0;
+    font-size: 14px;
+    font-weight: 700;
     color: #0f172a;
   }
 
@@ -813,182 +812,141 @@
   }
 
   .reputation-tag {
-    padding: 3px 10px;
-    border-radius: 14px;
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 700;
+    background: #f1f5f9;
+    color: #0f172a;
+    padding: 3px 6px;
+    border-radius: 2px;
+    border: 1px solid #cbd5e1;
     white-space: nowrap;
-  }
-
-  .reputation-tag.good {
-    background: #ecfdf5;
-    color: #059669;
-    border: 1px solid #a7f3d0;
-  }
-
-  .reputation-tag.medium {
-    background: #fffbeb;
-    color: #d97706;
-    border: 1px solid #fde68a;
-  }
-
-  .reputation-tag.danger {
-    background: #fee2e2;
-    color: #dc2626;
-    border: 1px solid #fca5a5;
   }
 
   .batch-body {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    font-size: 13px;
-    padding: 10px 0;
-    border-top: 1px solid #f1f5f9;
-    border-bottom: 1px solid #f1f5f9;
+    gap: 6px;
   }
 
   .stat-row {
     display: flex;
     justify-content: space-between;
-    align-items: center;
+    font-size: 12px;
   }
 
   .stat-label {
     color: #64748b;
   }
 
-  .stat-val.highlight {
+  .stat-val {
     font-weight: 700;
     color: #0f172a;
   }
 
   .status-tag {
     font-size: 11px;
-    font-weight: 600;
-    padding: 2px 8px;
-    border-radius: 10px;
-  }
-
-  .status-tag.open {
-    background: #dcfce7;
-    color: #15803d;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 2px;
   }
 
   .status-tag.mine {
-    background: #e0f2fe;
-    color: #0369a1;
+    background: #0f172a;
+    color: #ffffff;
   }
 
   .status-tag.locked {
+    background: #e2e8f0;
+    color: #475569;
+  }
+
+  .status-tag.open {
     background: #f1f5f9;
-    color: #64748b;
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
   }
 
   .batch-footer {
     display: flex;
     gap: 8px;
+    margin-top: 4px;
   }
 
   .btn-action {
     flex: 1;
-    padding: 10px 14px;
-    border-radius: 10px;
-    font-size: 13px;
-    font-weight: 600;
+    padding: 8px 12px;
+    font-size: 12px;
+    font-weight: 700;
+    border-radius: 2px;
     cursor: pointer;
-    border: none;
-    transition: all 0.2s ease;
+    border: 1px solid transparent;
   }
 
+  .btn-action.primary,
   .btn-action.start {
-    background: #0284c7;
-    color: white;
+    background: #0f172a;
+    color: #ffffff;
+    border-color: #0f172a;
   }
 
-  .btn-action.start:hover {
-    background: #0369a1;
-  }
-
-  .btn-action.primary {
-    background: #0284c7;
-    color: white;
-  }
-
-  .btn-action.release {
-    background: white;
-    color: #64748b;
-    border: 1px solid #cbd5e1;
-  }
-
-  .btn-action.release:hover {
-    background: #f8fafc;
-    color: #0f172a;
+  .btn-action.secondary {
+    background: #ffffff;
+    color: #334155;
+    border-color: #cbd5e1;
   }
 
   .btn-action.disabled {
     background: #f1f5f9;
     color: #94a3b8;
+    border-color: #e2e8f0;
     cursor: not-allowed;
   }
 
-  /* Aktif İnceleme Ekranı */
+  /* Aktif İnceleme */
   .review-top-bar {
-    background: white;
-    padding: 16px 24px;
-    border-radius: 14px;
-    border: 1px solid #e2e8f0;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    padding: 14px 18px;
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 18px;
-    flex-wrap: wrap;
-    gap: 12px;
   }
 
   .user-summary {
     display: flex;
     align-items: center;
-    gap: 16px;
+    gap: 20px;
   }
 
   .sub-label {
+    display: block;
     font-size: 11px;
-    color: #64748b;
-    text-transform: uppercase;
     font-weight: 700;
-    letter-spacing: 0.5px;
+    color: #64748b;
+    letter-spacing: 0.05em;
   }
 
-  .user-summary h3 {
+  .user-heading {
     margin: 2px 0 0;
-    font-size: 18px;
+    font-size: 15px;
+    font-weight: 700;
     color: #0f172a;
   }
 
   .email-muted {
-    font-size: 14px;
+    font-size: 12px;
+    font-weight: 400;
     color: #64748b;
-    font-weight: normal;
   }
 
   .score-badge {
-    padding: 5px 12px;
-    border-radius: 16px;
-    font-size: 13px;
-    font-weight: 600;
-  }
-
-  .score-badge.good {
-    background: #ecfdf5;
-    color: #059669;
-    border: 1px solid #a7f3d0;
-  }
-
-  .score-badge.warning {
-    background: #fffbeb;
-    color: #d97706;
-    border: 1px solid #fde68a;
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    padding: 6px 10px;
+    border-radius: 2px;
+    font-size: 12px;
+    color: #0f172a;
   }
 
   .review-controls-right {
@@ -998,81 +956,83 @@
   }
 
   .progress-badge {
-    background: #f1f5f9;
-    color: #334155;
+    font-size: 12px;
     font-weight: 700;
-    font-size: 13px;
-    padding: 6px 12px;
-    border-radius: 10px;
+    background: #0f172a;
+    color: #ffffff;
+    padding: 5px 10px;
+    border-radius: 2px;
   }
 
   .btn-release-text {
     background: transparent;
     border: 1px solid #cbd5e1;
-    color: #64748b;
-    padding: 6px 12px;
-    border-radius: 8px;
+    color: #475569;
     font-size: 12px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 2px;
     cursor: pointer;
   }
 
   .btn-release-text:hover {
-    background: #f8fafc;
-    color: #0f172a;
+    background: #f1f5f9;
   }
 
-  /* Ana İnceleme Kartı */
   .review-main-card {
-    background: white;
-    border: 1px solid #e2e8f0;
-    border-radius: 16px;
-    padding: 24px;
     display: grid;
-    grid-template-columns: 1fr 1.15fr;
-    gap: 28px;
-    align-items: flex-start;
+    grid-template-columns: 1.2fr 1fr;
+    gap: 16px;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    padding: 16px;
+  }
+
+  @media (max-width: 900px) {
+    .review-main-card {
+      grid-template-columns: 1fr;
+    }
   }
 
   .photo-viewer {
+    background: #000000;
+    border-radius: 2px;
     display: flex;
-    flex-direction: column;
     align-items: center;
+    justify-content: center;
+    min-height: 440px;
+    position: relative;
   }
 
   .photo-btn {
-    position: relative;
-    border: 2px solid #e2e8f0;
-    border-radius: 14px;
-    overflow: hidden;
-    cursor: pointer;
-    background: #0f172a;
-    display: flex;
-    max-width: 420px;
+    background: transparent;
+    border: none;
+    padding: 0;
     width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
   }
 
   .review-image {
-    width: 100%;
-    aspect-ratio: 1 / 1;
-    object-fit: cover;
-    display: block;
-    transition: transform 0.2s ease;
-  }
-
-  .photo-btn:hover .review-image {
-    transform: scale(1.02);
+    max-width: 100%;
+    max-height: 480px;
+    object-fit: contain;
   }
 
   .zoom-hint {
     position: absolute;
-    bottom: 12px;
-    right: 12px;
-    background: rgba(0, 0, 0, 0.7);
-    color: white;
-    font-size: 12px;
-    padding: 4px 10px;
-    border-radius: 8px;
-    backdrop-filter: blur(4px);
+    bottom: 10px;
+    background: rgba(15, 23, 42, 0.85);
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 8px;
+    border-radius: 2px;
   }
 
   .review-sidebar {
@@ -1082,44 +1042,48 @@
   }
 
   .sign-title-box {
-    border-bottom: 1px solid #f1f5f9;
+    border-bottom: 1px solid #e2e8f0;
     padding-bottom: 12px;
   }
 
   .tag-label {
-    font-size: 12px;
+    font-size: 11px;
+    font-weight: 700;
     color: #64748b;
-    font-weight: 600;
+    letter-spacing: 0.05em;
   }
 
   .sign-title {
-    margin: 2px 0 0;
+    margin: 4px 0 0;
     font-size: 26px;
-    color: #0284c7;
-    letter-spacing: -0.5px;
+    font-weight: 800;
+    color: #0f172a;
   }
 
-
-  /* Not Girişi */
   .note-input-group label {
     display: block;
     font-size: 12px;
     font-weight: 600;
-    color: #475569;
-    margin-bottom: 4px;
+    color: #334155;
+    margin-bottom: 6px;
   }
 
   .note-input-group textarea {
     width: 100%;
-    padding: 10px;
-    border: 1.5px solid #cbd5e1;
-    border-radius: 10px;
+    border: 1px solid #cbd5e1;
+    border-radius: 2px;
+    padding: 8px 10px;
     font-size: 13px;
     box-sizing: border-box;
     font-family: inherit;
+    resize: vertical;
   }
 
-  /* Karar Butonları */
+  .note-input-group textarea:focus {
+    outline: none;
+    border-color: #0f172a;
+  }
+
   .decision-section {
     display: flex;
     flex-direction: column;
@@ -1127,128 +1091,117 @@
   }
 
   .decision-label {
-    font-size: 13px;
+    font-size: 11px;
     font-weight: 700;
-    color: #1e293b;
+    color: #64748b;
+    letter-spacing: 0.05em;
   }
 
   .decision-buttons {
     display: grid;
-    grid-template-columns: 1fr 1fr 1fr;
-    gap: 10px;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
   }
 
   .btn-decision {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    padding: 14px 10px;
-    border-radius: 12px;
+    padding: 12px 8px;
+    border-radius: 2px;
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
     cursor: pointer;
-    border: 1.5px solid transparent;
-    transition: all 0.2s ease;
-  }
-
-  .btn-decision .icon {
-    font-size: 20px;
-  }
-
-  .btn-decision .btn-text {
     display: flex;
     flex-direction: column;
     align-items: center;
-    line-height: 1.2;
+    gap: 4px;
+    transition: background 0.1s;
   }
 
-  .btn-decision .btn-text strong {
-    font-size: 13px;
-  }
-
-  .btn-decision .btn-text small {
-    font-size: 11px;
-    opacity: 0.85;
+  .btn-decision:hover:not(:disabled) {
+    background: #f1f5f9;
   }
 
   .btn-decision.approve {
-    background: #ecfdf5;
-    color: #065f46;
-    border-color: #a7f3d0;
+    border-color: #166534;
+    background: #f0fdf4;
+    color: #166534;
   }
 
   .btn-decision.approve:hover:not(:disabled) {
-    background: #059669;
-    color: white;
+    background: #dcfce7;
   }
 
   .btn-decision.reject {
+    border-color: #64748b;
     background: #f8fafc;
-    color: #475569;
-    border-color: #cbd5e1;
+    color: #334155;
   }
 
   .btn-decision.reject:hover:not(:disabled) {
-    background: #64748b;
-    color: white;
+    background: #e2e8f0;
   }
 
   .btn-decision.irrelevant {
+    border-color: #991b1b;
     background: #fef2f2;
     color: #991b1b;
-    border-color: #fecaca;
   }
 
   .btn-decision.irrelevant:hover:not(:disabled) {
-    background: #dc2626;
-    color: white;
+    background: #fee2e2;
   }
 
   .btn-decision:disabled {
-    opacity: 0.6;
+    opacity: 0.5;
     cursor: not-allowed;
   }
 
-  /* Spama Sevk Etme */
+  .btn-title {
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .btn-sub {
+    font-size: 10px;
+    opacity: 0.85;
+  }
+
   .spam-danger-box {
-    margin-top: 10px;
-    padding-top: 14px;
-    border-top: 1px dashed #f1f5f9;
+    margin-top: auto;
+    padding-top: 12px;
+    border-top: 1px solid #f1f5f9;
   }
 
   .btn-flag-spam {
     width: 100%;
-    background: #fff1f2;
-    color: #be123c;
-    border: 1px dashed #f43f5e;
-    padding: 10px;
-    border-radius: 10px;
-    font-size: 13px;
-    font-weight: 600;
+    padding: 9px;
+    background: transparent;
+    border: 1px solid #dc2626;
+    color: #dc2626;
+    font-size: 12px;
+    font-weight: 700;
+    border-radius: 2px;
     cursor: pointer;
-    transition: all 0.2s ease;
   }
 
   .btn-flag-spam:hover {
-    background: #ffe4e6;
+    background: #fef2f2;
   }
 
-  /* SEKME 3: KARA LİSTE & OYLAMA */
+  /* Kara Liste Ekranı */
   .blacklist-list {
     display: flex;
     flex-direction: column;
-    gap: 18px;
+    gap: 16px;
   }
 
   .blacklist-card {
-    background: white;
-    border: 1.5px solid #fecaca;
-    border-radius: 16px;
-    padding: 22px;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    padding: 16px;
     display: flex;
     flex-direction: column;
-    gap: 16px;
-    box-shadow: 0 4px 14px rgba(239, 68, 68, 0.04);
+    gap: 14px;
   }
 
   .bl-header {
@@ -1259,165 +1212,151 @@
   }
 
   .bl-user-name {
-    margin: 0 0 6px;
-    font-size: 18px;
-    color: #991b1b;
+    margin: 0 0 4px;
+    font-size: 15px;
+    font-weight: 700;
+    color: #0f172a;
   }
 
   .bl-reason-box {
     font-size: 13px;
-    color: #7f1d1d;
-    background: #fef2f2;
-    padding: 6px 12px;
-    border-radius: 8px;
-    border-left: 3px solid #ef4444;
+    color: #475569;
   }
 
-  .bl-score-tag.danger {
-    background: #fee2e2;
-    color: #dc2626;
-    padding: 5px 12px;
-    border-radius: 14px;
+  .bl-score-tag {
+    font-size: 12px;
     font-weight: 700;
-    font-size: 13px;
-    border: 1px solid #fca5a5;
+    background: #fee2e2;
+    color: #991b1b;
+    border: 1px solid #fecaca;
+    padding: 4px 8px;
+    border-radius: 2px;
     white-space: nowrap;
   }
 
-  /* Önizleme Fotoğrafları */
+  .bl-photos-preview {
+    border-top: 1px solid #f1f5f9;
+    padding-top: 10px;
+  }
+
   .preview-title {
     display: block;
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 700;
     color: #64748b;
     margin-bottom: 8px;
+    letter-spacing: 0.04em;
   }
 
   .preview-thumbs {
     display: flex;
-    gap: 10px;
-    flex-wrap: wrap;
+    gap: 8px;
+    overflow-x: auto;
   }
 
   .thumb-btn {
-    border: 1.5px solid #e2e8f0;
-    background: #0f172a;
-    border-radius: 8px;
-    overflow: hidden;
-    padding: 0;
-    width: 68px;
-    height: 68px;
-    position: relative;
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
+    padding: 4px;
+    border-radius: 2px;
     cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
   }
 
   .thumb-btn img {
-    width: 100%;
-    height: 100%;
+    width: 64px;
+    height: 64px;
     object-fit: cover;
+    border-radius: 2px;
   }
 
   .thumb-lbl {
-    position: absolute;
-    bottom: 0;
-    inset-inline: 0;
-    background: rgba(0, 0, 0, 0.75);
-    color: white;
-    font-size: 9px;
-    padding: 2px 4px;
-    white-space: nowrap;
+    font-size: 10px;
+    color: #334155;
+    font-weight: 600;
+    max-width: 64px;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
-  /* Oylama Çubuğu */
   .vote-status-bar-wrap {
     background: #f8fafc;
     border: 1px solid #e2e8f0;
-    padding: 12px 16px;
-    border-radius: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+    padding: 10px 12px;
+    border-radius: 2px;
   }
 
   .vote-numbers {
     display: flex;
-    gap: 16px;
-    font-size: 13px;
+    justify-content: space-between;
+    font-size: 12px;
     font-weight: 600;
+    margin-bottom: 6px;
+    gap: 12px;
     flex-wrap: wrap;
   }
 
   .vote-stat.ban {
-    color: #dc2626;
+    color: #991b1b;
   }
 
   .vote-stat.forgive {
-    color: #059669;
+    color: #166534;
   }
 
   .vote-stat.total {
-    color: #64748b;
-    margin-left: auto;
+    color: #475569;
   }
 
   .progress-track {
-    height: 10px;
+    height: 6px;
     background: #e2e8f0;
-    border-radius: 6px;
+    border-radius: 3px;
     overflow: hidden;
   }
 
   .progress-fill.ban {
     height: 100%;
-    background: #ef4444;
-    transition: width 0.3s ease;
+    background: #991b1b;
   }
 
-  /* Oy Verme Alanı */
   .voting-action-box {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding-top: 10px;
-    border-top: 1px solid #f1f5f9;
+    gap: 8px;
   }
 
   .my-vote-indicator {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 13px;
-    color: #475569;
-    flex-wrap: wrap;
+    font-size: 12px;
+    color: #334155;
   }
 
   .vote-text.ban {
-    color: #dc2626;
+    color: #991b1b;
+    font-weight: 700;
   }
 
   .vote-text.forgive {
-    color: #059669;
-  }
-
-  .vote-update-hint {
-    font-size: 12px;
-    color: #94a3b8;
+    color: #166534;
+    font-weight: 700;
   }
 
   .vote-inputs {
     display: flex;
-    gap: 10px;
+    gap: 8px;
     flex-wrap: wrap;
   }
 
   .vote-reason-input {
     flex: 1;
     min-width: 220px;
-    padding: 10px 14px;
-    border: 1.5px solid #cbd5e1;
-    border-radius: 10px;
+    border: 1px solid #cbd5e1;
+    border-radius: 2px;
+    padding: 8px 10px;
     font-size: 13px;
   }
 
@@ -1427,115 +1366,121 @@
   }
 
   .btn-vote {
-    padding: 10px 16px;
-    border-radius: 10px;
-    font-size: 13px;
+    padding: 8px 14px;
+    font-size: 12px;
     font-weight: 700;
+    border-radius: 2px;
     cursor: pointer;
-    border: 1.5px solid transparent;
-    transition: all 0.2s ease;
+    border: 1px solid transparent;
   }
 
   .btn-vote.ban {
-    background: #fee2e2;
+    background: #ffffff;
+    border-color: #dc2626;
     color: #dc2626;
-    border-color: #fca5a5;
   }
 
-  .btn-vote.ban:hover:not(:disabled) {
-    background: #dc2626;
-    color: white;
+  .btn-vote.ban:hover {
+    background: #fef2f2;
   }
 
   .btn-vote.ban.selected {
-    box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.3);
+    background: #dc2626;
+    color: #ffffff;
   }
 
   .btn-vote.forgive {
-    background: #ecfdf5;
-    color: #059669;
-    border-color: #a7f3d0;
+    background: #ffffff;
+    border-color: #16a34a;
+    color: #16a34a;
   }
 
-  .btn-vote.forgive:hover:not(:disabled) {
-    background: #059669;
-    color: white;
+  .btn-vote.forgive:hover {
+    background: #f0fdf4;
   }
 
   .btn-vote.forgive.selected {
-    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.3);
+    background: #16a34a;
+    color: #ffffff;
   }
 
   /* Modallar */
   .modal-backdrop {
     position: fixed;
-    inset: 0;
-    background: rgba(15, 23, 42, 0.8);
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(15, 23, 42, 0.7);
     display: flex;
     align-items: center;
     justify-content: center;
     z-index: 1000;
     padding: 20px;
-    backdrop-filter: blur(4px);
   }
 
   .modal-content {
-    background: white;
-    border-radius: 16px;
-    overflow: hidden;
-    position: relative;
-    max-width: 90vw;
+    background: #ffffff;
+    border-radius: 4px;
+    border: 1px solid #cbd5e1;
+    max-width: 900px;
     max-height: 90vh;
-    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .modal-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 14px;
+    background: #0f172a;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
   }
 
   .modal-close {
-    position: absolute;
-    top: 12px;
-    right: 12px;
-    background: rgba(0, 0, 0, 0.6);
-    color: white;
-    border: none;
-    border-radius: 50%;
-    width: 32px;
-    height: 32px;
-    font-size: 16px;
+    background: transparent;
+    border: 1px solid #475569;
+    color: #ffffff;
+    padding: 4px 8px;
+    font-size: 11px;
+    font-weight: 700;
+    border-radius: 2px;
     cursor: pointer;
-    z-index: 10;
   }
 
   .modal-img {
-    display: block;
-    max-width: 80vw;
-    max-height: 80vh;
+    max-width: 100%;
+    max-height: calc(90vh - 60px);
     object-fit: contain;
+    background: #000000;
   }
 
-  /* Spam Modal */
   .spam-modal {
     max-width: 480px;
-    width: 100%;
-    padding: 24px;
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
+    padding: 20px;
   }
 
   .spam-modal-header h3 {
     margin: 0 0 6px;
-    font-size: 18px;
-    color: #be123c;
+    font-size: 16px;
+    font-weight: 700;
+    color: #0f172a;
   }
 
   .spam-modal-header p {
-    margin: 0;
+    margin: 0 0 14px;
     font-size: 13px;
     color: #64748b;
   }
 
   .spam-modal-body label {
     display: block;
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 600;
     color: #334155;
     margin-bottom: 6px;
@@ -1543,95 +1488,41 @@
 
   .spam-modal-body textarea {
     width: 100%;
-    padding: 10px;
-    border: 1.5px solid #cbd5e1;
-    border-radius: 10px;
+    border: 1px solid #cbd5e1;
+    border-radius: 2px;
+    padding: 8px 10px;
     font-size: 13px;
     box-sizing: border-box;
     font-family: inherit;
+    resize: vertical;
   }
 
   .spam-modal-actions {
     display: flex;
     justify-content: flex-end;
-    gap: 10px;
+    gap: 8px;
+    margin-top: 16px;
   }
 
   .btn-cancel {
-    background: #f1f5f9;
-    color: #475569;
-    border: none;
-    padding: 10px 16px;
-    border-radius: 10px;
-    font-size: 13px;
+    padding: 8px 14px;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    color: #334155;
+    font-size: 12px;
     font-weight: 600;
+    border-radius: 2px;
     cursor: pointer;
   }
 
   .btn-confirm-spam {
-    background: #e11d48;
-    color: white;
-    border: none;
-    padding: 10px 18px;
-    border-radius: 10px;
-    font-size: 13px;
+    padding: 8px 14px;
+    background: #991b1b;
+    border: 1px solid #991b1b;
+    color: #ffffff;
+    font-size: 12px;
     font-weight: 700;
+    border-radius: 2px;
     cursor: pointer;
-  }
-
-  .empty-state {
-    text-align: center;
-    padding: 48px 20px;
-    color: #64748b;
-    background: white;
-    border-radius: 16px;
-    border: 1px solid #e2e8f0;
-  }
-
-  .empty-icon {
-    font-size: 40px;
-    display: block;
-    margin-bottom: 10px;
-  }
-
-  .empty-sub {
-    font-size: 13px;
-    color: #94a3b8;
-    display: block;
-    margin-top: 4px;
-  }
-
-  .loading-state {
-    text-align: center;
-    padding: 40px;
-    color: #64748b;
-  }
-
-  .alert {
-    padding: 12px 16px;
-    border-radius: 10px;
-    font-size: 13px;
-    font-weight: 500;
-  }
-
-  .alert.error {
-    background: #fef2f2;
-    color: #991b1b;
-    border: 1px solid #fecaca;
-  }
-
-  .alert.success {
-    background: #ecfdf5;
-    color: #065f46;
-    border: 1px solid #a7f3d0;
-  }
-
-  @media (max-width: 768px) {
-    .review-main-card {
-      grid-template-columns: 1fr;
-    }
-    .decision-buttons {
-      grid-template-columns: 1fr;
-    }
   }
 </style>

@@ -8,115 +8,140 @@
 
 <header class="navbar">
   <div class="brand">
-    <span class="logo">🤟</span>
-    <div>
-      <h2>İşaretle İletişim</h2>
-      <span class="subtext">TİD Veri Toplama & Doğrulama Platformu</span>
+    <div class="brand-badge">TİD</div>
+    <div class="brand-text">
+      <h2>TÜRK İŞARET DİLİ VERİ VE DOĞRULAMA PORTALI</h2>
+      <span class="subtext">Ulusal Veri Seti Toplama ve Hakem Denetim Sistemi</span>
     </div>
   </div>
 
   {#if $user}
     <div class="user-menu">
       <div class="user-info">
-        <strong>{$user.full_name}</strong>
+        <span class="user-name">{$user.full_name}</span>
         <span class="role-badge {$user.role}">
           {#if $user.role === 'admin'}
-            👑 Yönetici
+            SİSTEM YÖNETİCİSİ
           {:else if $user.role === 'referee'}
-            ⚖️ Hakem
+            HAKEM
           {:else}
-            👤 Katılımcı
+            KATILIMCI
           {/if}
         </span>
       </div>
-      <button class="logout-btn" on:click={handleLogout}>Çıkış Yap</button>
+      <button type="button" class="logout-btn" on:click={handleLogout}>
+        Oturumu Kapat
+      </button>
     </div>
   {/if}
 </header>
 
 <style>
   .navbar {
+    width: 100%;
     display: flex;
     justify-content: space-between;
     align-items: center;
-    background: #172033;
-    color: white;
-    padding: 16px 28px;
-    border-radius: 16px;
+    background-color: #0f172a;
+    color: #ffffff;
+    padding: 12px 24px;
+    border-bottom: 1px solid #1e293b;
     margin-bottom: 24px;
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
   }
 
   .brand {
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 12px;
   }
 
-  .logo {
-    font-size: 32px;
+  .brand-badge {
+    background: #1e293b;
+    border: 1px solid #334155;
+    color: #f8fafc;
+    font-weight: 800;
+    font-size: 13px;
+    letter-spacing: 0.08em;
+    padding: 6px 10px;
+    border-radius: 4px;
   }
 
-  .brand h2 {
+  .brand-text h2 {
     margin: 0;
-    font-size: 20px;
+    font-size: 14px;
     font-weight: 700;
+    letter-spacing: 0.04em;
+    color: #f8fafc;
   }
 
   .subtext {
-    font-size: 12px;
+    font-size: 11px;
     color: #94a3b8;
+    display: block;
+    margin-top: 2px;
   }
 
   .user-menu {
     display: flex;
     align-items: center;
-    gap: 18px;
+    gap: 16px;
   }
 
   .user-info {
     display: flex;
     flex-direction: column;
     align-items: flex-end;
-    gap: 4px;
+    gap: 3px;
+  }
+
+  .user-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: #f8fafc;
   }
 
   .role-badge {
-    font-size: 11px;
+    font-size: 10px;
     font-weight: 700;
-    padding: 3px 8px;
-    border-radius: 999px;
-    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 2px 6px;
+    border-radius: 3px;
+    border: 1px solid;
   }
 
   .role-badge.admin {
-    background: #dc2626;
-    color: white;
+    background: rgba(220, 38, 38, 0.15);
+    border-color: rgba(220, 38, 38, 0.4);
+    color: #fca5a5;
   }
 
   .role-badge.referee {
-    background: #2563eb;
-    color: white;
+    background: rgba(37, 99, 235, 0.15);
+    border-color: rgba(37, 99, 235, 0.4);
+    color: #93c5fd;
   }
 
   .role-badge.contributor {
-    background: #16a34a;
-    color: white;
+    background: rgba(22, 163, 74, 0.15);
+    border-color: rgba(22, 163, 74, 0.4);
+    color: #86efac;
   }
 
   .logout-btn {
-    background: #334155;
-    color: #f1f5f9;
-    border: none;
-    padding: 8px 14px;
-    border-radius: 8px;
-    font-weight: 600;
-    font-size: 13px;
+    background: transparent;
+    color: #cbd5e1;
+    border: 1px solid #334155;
+    padding: 6px 12px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 500;
     cursor: pointer;
-    transition: background 0.2s;
+    transition: background-color 0.15s, border-color 0.15s, color 0.15s;
   }
 
   .logout-btn:hover {
-    background: #475569;
+    background: #1e293b;
+    border-color: #475569;
+    color: #ffffff;
   }
 </style>

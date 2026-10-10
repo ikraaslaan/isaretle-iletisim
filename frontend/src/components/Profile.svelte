@@ -24,19 +24,19 @@
   });
 </script>
 
-<div class="card">
+<div class="profile-card">
   <div class="header">
     <div>
-      <h3>Kullanıcı Profili</h3>
-      <p class="desc">Korumalı <code>/api/auth/me</code> endpoint'i ile doğrulanan oturum bilgileriniz.</p>
+      <h3>KULLANICI KİMLİK VE OTURUM BİLGİLERİ</h3>
+      <p class="desc">Doğrulanmış oturum ve yetki matrisi detayları.</p>
     </div>
     <button class="refresh-btn" on:click={loadProfile} disabled={loading}>
-      {loading ? 'Yenileniyor...' : '🔄 Yenile'}
+      {loading ? 'YENİLENİYOR...' : 'YENİLE'}
     </button>
   </div>
 
   {#if error}
-    <div class="alert error">{error}</div>
+    <div class="gov-alert danger">{error}</div>
   {/if}
 
   {#if $user}
@@ -52,22 +52,22 @@
       </div>
 
       <div class="info-item">
-        <span class="label">Sistem Rolü</span>
+        <span class="label">Yetki Rolü</span>
         <div>
           <span class="role-pill {$user.role}">
             {#if $user.role === 'admin'}
-              👑 Sistem Yöneticisi (Admin)
+              SİSTEM YÖNETİCİSİ (ADMIN)
             {:else if $user.role === 'referee'}
-              ⚖️ Doğrulama Hakemi (Referee)
+              HAKEM (REFEREE)
             {:else}
-              👤 Veri Katılımcısı (Contributor)
+              VERİ KATILIMCISI (CONTRIBUTOR)
             {/if}
           </span>
         </div>
       </div>
 
       <div class="info-item">
-        <span class="label">Kullanıcı Kimliği (UUID)</span>
+        <span class="label">Kullanıcı Tanımlayıcı (UUID)</span>
         <code class="uuid">{$user.id}</code>
       </div>
     </div>
@@ -75,54 +75,60 @@
 </div>
 
 <style>
-  .card {
-    background: white;
-    padding: 28px;
-    border-radius: 16px;
-    border: 1px solid #e2e8f0;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.04);
-    margin-bottom: 24px;
+  .profile-card {
+    background: #ffffff;
+    padding: 20px;
+    border-radius: 4px;
+    border: 1px solid #cbd5e1;
+    margin-bottom: 20px;
+    width: 100%;
+    box-sizing: border-box;
   }
 
   .header {
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
-    margin-bottom: 20px;
+    margin-bottom: 16px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid #f1f5f9;
   }
 
   h3 {
     margin: 0 0 4px;
-    font-size: 20px;
+    font-size: 15px;
+    font-weight: 700;
     color: #0f172a;
+    letter-spacing: 0.04em;
   }
 
   .desc {
     margin: 0;
-    font-size: 14px;
+    font-size: 13px;
     color: #64748b;
   }
 
   code {
     background: #f1f5f9;
     padding: 2px 6px;
-    border-radius: 4px;
-    font-size: 13px;
+    border-radius: 2px;
+    font-size: 12px;
     color: #0f172a;
   }
 
   .uuid {
     font-size: 12px;
     word-break: break-all;
+    font-family: monospace;
   }
 
   .refresh-btn {
     background: #f8fafc;
     border: 1px solid #cbd5e1;
-    padding: 8px 14px;
-    border-radius: 8px;
-    font-size: 13px;
-    font-weight: 600;
+    padding: 6px 12px;
+    border-radius: 2px;
+    font-size: 11px;
+    font-weight: 700;
     color: #334155;
     cursor: pointer;
   }
@@ -134,60 +140,70 @@
   .info-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 18px;
+    gap: 16px;
     background: #f8fafc;
-    padding: 20px;
-    border-radius: 12px;
+    padding: 16px;
+    border-radius: 2px;
+    border: 1px solid #e2e8f0;
   }
 
   .info-item {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 4px;
   }
 
   .label {
-    font-size: 12px;
+    font-size: 11px;
     color: #64748b;
-    font-weight: 600;
+    font-weight: 700;
     text-transform: uppercase;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.04em;
   }
 
   .value {
-    font-size: 16px;
-    color: #1e293b;
+    font-size: 14px;
+    color: #0f172a;
   }
 
   .role-pill {
     display: inline-block;
-    padding: 4px 10px;
-    border-radius: 999px;
-    font-size: 12px;
+    padding: 3px 8px;
+    border-radius: 2px;
+    font-size: 11px;
     font-weight: 700;
+    border: 1px solid transparent;
   }
 
   .role-pill.admin {
-    background: #fee2e2;
-    color: #b91c1c;
+    background: #fef2f2;
+    border-color: #fecaca;
+    color: #991b1b;
   }
 
   .role-pill.referee {
-    background: #dbeafe;
-    color: #1d4ed8;
+    background: #eff6ff;
+    border-color: #bfdbfe;
+    color: #1e40af;
   }
 
   .role-pill.contributor {
-    background: #dcfce7;
-    color: #15803d;
+    background: #f0fdf4;
+    border-color: #bbf7d0;
+    color: #166534;
   }
 
-  .alert.error {
-    background: #fef2f2;
-    color: #dc2626;
+  .gov-alert {
     padding: 10px 14px;
-    border-radius: 8px;
+    border-radius: 4px;
     font-size: 13px;
-    margin-bottom: 16px;
+    font-weight: 500;
+    margin-bottom: 14px;
+  }
+
+  .gov-alert.danger {
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    color: #991b1b;
   }
 </style>

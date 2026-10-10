@@ -98,27 +98,26 @@
 <div class="submissions-card">
   <div class="header">
     <div>
-      <h3>📋 Geçmiş Yüklemelerim</h3>
-      <p class="subtitle">Platforma yüklediğiniz işaret fotoğrafları ve hakem inceleme durumları.</p>
+      <h3>Kayıtlı Yüklemeler</h3>
+      <p class="subtitle">Platforma iletilen işaret fotoğrafları ve güncel inceleme durumları.</p>
     </div>
-    <button class="refresh-btn" on:click={refresh} disabled={loading}>
-      {loading ? 'Yenileniyor...' : '🔄 Yenile'}
+    <button type="button" class="refresh-btn" on:click={refresh} disabled={loading}>
+      {loading ? 'Yenileniyor...' : 'Tabloyu Yenile'}
     </button>
   </div>
 
   {#if error}
-    <div class="alert error">⚠️ {error}</div>
+    <div class="gov-alert error">{error}</div>
   {/if}
 
   {#if loading && submissions.length === 0}
     <div class="empty-state">
-      <p>Yüklemeleriniz getiriliyor...</p>
+      <p>Kayıtlar getiriliyor...</p>
     </div>
   {:else if submissions.length === 0}
     <div class="empty-state">
-      <span class="empty-icon">📭</span>
-      <p>Henüz herhangi bir işaret fotoğrafı yüklemediniz.</p>
-      <span class="empty-sub">Yukarıdaki formdan ilk işaret fotoğrafınızı yükleyerek veri setine katkıda bulunabilirsiniz.</span>
+      <p>Henüz herhangi bir işaret görseli kaydedilmedi.</p>
+      <span class="empty-sub">Yukarıdaki panelden ilk işaret fotoğrafınızı sisteme aktarabilirsiniz.</span>
     </div>
   {:else}
     <div class="table-container">
@@ -129,7 +128,7 @@
             <th>İşaret Adı</th>
             <th>Durum</th>
             <th>Yükleme Tarihi</th>
-            <th>Hakem Notu / Durum</th>
+            <th>Hakem / Sistem Bilgisi</th>
           </tr>
         </thead>
         <tbody>
@@ -141,7 +140,7 @@
                   type="button"
                   class="thumb-btn"
                   on:click={() => (previewImage = sub.image_url)}
-                  title="Fotoğrafı büyüt"
+                  title="Görseli büyüt"
                 >
                   <img src={sub.image_url} alt={sub.sign_label} class="thumb-img" />
                 </button>
@@ -156,14 +155,11 @@
                       class="ai-score-pill {sub.ai_validation_result.confidence >= 70 ? 'approved' : 'warning'}"
                       title="{sub.ai_validation_result.reasoning || ''}{sub.ai_validation_result.issues ? ' | Kusurlar: ' + sub.ai_validation_result.issues : ''}"
                     >
-                      🤖 %{sub.ai_validation_result.confidence}
+                      %{sub.ai_validation_result.confidence} Kalite
                     </span>
                   {:else}
-                    <span
-                      class="ai-score-pill queued"
-                      title="Yapay zeka (gemma4:12b) arka planda inceliyor..."
-                    >
-                      🤖 Kuyrukta...
+                    <span class="ai-score-pill queued">
+                      Ön İncelemede
                     </span>
                   {/if}
                 </div>
@@ -172,17 +168,17 @@
               <!-- Durum Rozeti -->
               <td>
                 {#if sub.status === 'approved'}
-                  <span class="status-badge approved">✅ Onaylandı</span>
+                  <span class="status-badge approved">ONAYLANDI</span>
                 {:else if sub.status === 'rejected'}
-                  <span class="status-badge rejected">❌ Reddedildi</span>
+                  <span class="status-badge rejected">REDDEDİLDİ</span>
                 {:else if sub.status === 'feedback'}
-                  <span class="status-badge feedback">💬 Düzeltme</span>
+                  <span class="status-badge feedback">DÜZELTME</span>
                 {:else if !sub.ai_validation_result}
-                  <span class="status-badge queued">🤖 Sıraya Alındı</span>
+                  <span class="status-badge queued">ÖN İNCELEMEDE</span>
                 {:else if sub.ai_validation_result.confidence < 70 && !sub.ai_validation_result.user_confirmed}
-                  <span class="status-badge warning">⚠️ AI Onaylamadı</span>
+                  <span class="status-badge warning">ONAY GEREKLİ</span>
                 {:else}
-                  <span class="status-badge pending">⏳ Hakem Bekliyor</span>
+                  <span class="status-badge pending">HAKEM İNCELEMESİ</span>
                 {/if}
               </td>
 
@@ -198,15 +194,15 @@
                     <span>{sub.rejection_reason}</span>
                   </div>
                 {:else if sub.status === 'approved'}
-                  <span class="note-ok">Veri setine kabul edildi</span>
+                  <span class="note-ok">Veri setine dahil edildi</span>
                 {:else if !sub.ai_validation_result}
-                  <span class="note-queued">🤖 Yapay zeka ön kontrolü yapılıyor (Henüz hakeme iletilmedi)</span>
+                  <span class="note-queued">Otomatik ön kalite kontrolü devam ediyor.</span>
                 {:else if sub.ai_validation_result.confidence < 70 && !sub.ai_validation_result.user_confirmed}
                   <div class="ai-action-card">
                     <div class="card-warning-header">
-                      <span class="warning-title">⚠️ Düşük Kalite Skoru (%{sub.ai_validation_result.confidence})</span>
+                      <span class="warning-title">Düşük Kalite Skoru (%{sub.ai_validation_result.confidence})</span>
                       {#if sub.ai_validation_result.issues && sub.ai_validation_result.issues !== 'yok'}
-                        <span class="issues-pill">Kusurlar: {sub.ai_validation_result.issues}</span>
+                        <span class="issues-pill">{sub.ai_validation_result.issues}</span>
                       {/if}
                     </div>
                     {#if sub.ai_validation_result.reasoning}
@@ -218,25 +214,25 @@
                         class="btn-action-send"
                         disabled={actionInProgress === sub.id}
                         on:click={() => handleConfirm(sub.id)}
-                        title="Yapay zeka uyarısına rağmen hakem inceleme sırasına gönder"
+                        title="Hakem inceleme sırasına gönder"
                       >
-                        {actionInProgress === sub.id ? 'İletiliyor...' : '📨 Yine de Gönder'}
+                        {actionInProgress === sub.id ? 'İletiliyor...' : 'Yine de Gönder'}
                       </button>
                       <button
                         type="button"
                         class="btn-action-delete"
                         disabled={actionInProgress === sub.id}
                         on:click={() => handleDelete(sub.id)}
-                        title="Bu fotoğrafı sil ve kotanı geri al"
+                        title="Bu görseli sil ve kotanı geri al"
                       >
-                        {actionInProgress === sub.id ? 'Siliniyor...' : '🗑️ Tekrar Çek'}
+                        {actionInProgress === sub.id ? 'Siliniyor...' : 'Sil ve Yeniden Çek'}
                       </button>
                     </div>
                   </div>
                 {:else if sub.ai_validation_result.confidence < 70 && sub.ai_validation_result.user_confirmed}
-                  <span class="note-confirmed">⚠️ Kullanıcı onayıyla hakem sırasına alındı</span>
+                  <span class="note-confirmed">Kullanıcı onayı ile hakem sırasına iletildi</span>
                 {:else}
-                  <span class="note-waiting">Hakem değerlendirmesi bekleniyor</span>
+                  <span class="note-waiting">Hakem incelemesi bekleniyor</span>
                 {/if}
               </td>
             </tr>
@@ -260,7 +256,10 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <div class="modal-content" on:click|stopPropagation>
-      <button class="modal-close" on:click={() => (previewImage = null)}>✕</button>
+      <div class="modal-header">
+        <span>Görsel İnceleme</span>
+        <button type="button" class="modal-close" on:click={() => (previewImage = null)}>Kapat</button>
+      </div>
       <img src={previewImage} alt="İşaret Detayı" class="modal-img" />
     </div>
   </div>
@@ -268,49 +267,52 @@
 
 <style>
   .submissions-card {
-    background: white;
-    padding: 28px;
-    border-radius: 16px;
-    border: 1px solid #e2e8f0;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.04);
+    background: #ffffff;
+    padding: 24px;
+    border-radius: 4px;
+    border: 1px solid #cbd5e1;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
   }
 
   .header {
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
-    margin-bottom: 20px;
+    margin-bottom: 16px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid #e2e8f0;
     flex-wrap: wrap;
     gap: 12px;
   }
 
   h3 {
     margin: 0 0 4px;
-    font-size: 20px;
+    font-size: 16px;
+    font-weight: 700;
     color: #0f172a;
+    letter-spacing: -0.01em;
   }
 
   .subtitle {
     margin: 0;
-    font-size: 14px;
+    font-size: 13px;
     color: #64748b;
   }
 
   .refresh-btn {
-    padding: 8px 14px;
+    padding: 7px 14px;
     border: 1px solid #cbd5e1;
-    background: white;
-    border-radius: 8px;
-    font-size: 13px;
+    background: #f8fafc;
+    border-radius: 4px;
+    font-size: 12px;
     font-weight: 600;
     color: #334155;
     cursor: pointer;
-    transition: all 0.2s;
+    transition: background-color 0.15s;
   }
 
   .refresh-btn:hover:not(:disabled) {
-    background: #f8fafc;
-    border-color: #94a3b8;
+    background: #e2e8f0;
   }
 
   .refresh-btn:disabled {
@@ -320,6 +322,8 @@
 
   .table-container {
     overflow-x: auto;
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
   }
 
   .submissions-table {
@@ -329,19 +333,20 @@
   }
 
   .submissions-table th {
-    padding: 12px 14px;
-    font-size: 13px;
-    font-weight: 600;
-    color: #64748b;
-    border-bottom: 2px solid #e2e8f0;
+    padding: 10px 14px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #475569;
+    background: #f8fafc;
+    border-bottom: 1px solid #cbd5e1;
     text-transform: uppercase;
-    letter-spacing: 0.03em;
+    letter-spacing: 0.04em;
   }
 
   .submissions-table td {
-    padding: 14px;
+    padding: 12px 14px;
     border-bottom: 1px solid #f1f5f9;
-    font-size: 14px;
+    font-size: 13px;
     vertical-align: middle;
   }
 
@@ -350,7 +355,7 @@
   }
 
   .thumb-cell {
-    width: 72px;
+    width: 60px;
   }
 
   .thumb-btn {
@@ -362,21 +367,16 @@
   }
 
   .thumb-img {
-    width: 60px;
-    height: 60px;
+    width: 44px;
+    height: 44px;
     object-fit: cover;
-    border-radius: 8px;
-    border: 1px solid #e2e8f0;
-    transition: transform 0.2s;
-  }
-
-  .thumb-img:hover {
-    transform: scale(1.05);
+    border-radius: 3px;
+    border: 1px solid #cbd5e1;
   }
 
   .sign-cell {
     color: #0f172a;
-    font-size: 15px;
+    font-size: 14px;
   }
 
   .sign-with-score {
@@ -389,135 +389,130 @@
   .ai-score-pill {
     display: inline-flex;
     align-items: center;
-    font-size: 11px;
+    font-size: 10px;
     font-weight: 700;
-    padding: 2px 7px;
-    border-radius: 12px;
-    cursor: help;
+    padding: 2px 6px;
+    border-radius: 3px;
+    border: 1px solid;
+    letter-spacing: 0.03em;
   }
 
   .ai-score-pill.approved {
-    background: #ecfdf5;
-    color: #059669;
-    border: 1px solid #a7f3d0;
+    background: #f0fdf4;
+    color: #166534;
+    border-color: #bbf7d0;
   }
 
   .ai-score-pill.warning {
-    background: #fffbeb;
-    color: #d97706;
-    border: 1px solid #fde68a;
+    background: #fff7ed;
+    color: #c2410c;
+    border-color: #fed7aa;
   }
 
   .ai-score-pill.queued {
-    background: #e0f2fe;
-    color: #0369a1;
-    border: 1px solid #bae6fd;
-    animation: badgePulse 2s infinite ease-in-out;
-  }
-
-  @keyframes badgePulse {
-    0%, 100% { opacity: 0.75; transform: scale(0.98); }
-    50% { opacity: 1; transform: scale(1.02); }
+    background: #f8fafc;
+    color: #475569;
+    border-color: #cbd5e1;
   }
 
   .date-cell {
     color: #64748b;
-    font-size: 13px;
+    font-size: 12px;
     white-space: nowrap;
   }
 
   .status-badge {
     display: inline-block;
-    padding: 5px 12px;
-    border-radius: 20px;
-    font-size: 12px;
-    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: 3px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
     white-space: nowrap;
+    border: 1px solid;
   }
 
   .status-badge.approved {
-    background: #dcfce7;
-    color: #15803d;
+    background: #f0fdf4;
+    border-color: #bbf7d0;
+    color: #166534;
   }
 
   .status-badge.rejected {
-    background: #fee2e2;
-    color: #b91c1c;
+    background: #fef2f2;
+    border-color: #fecaca;
+    color: #991b1b;
   }
 
   .status-badge.pending {
-    background: #fef3c7;
-    color: #b45309;
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    color: #334155;
   }
 
   .status-badge.queued {
-    background: #e0f2fe;
-    color: #0369a1;
-    border: 1px solid #bae6fd;
-    animation: badgePulse 2s infinite ease-in-out;
+    background: #eff6ff;
+    border-color: #bfdbfe;
+    color: #1d4ed8;
   }
 
   .status-badge.warning {
-    background: #fef3c7;
-    color: #92400e;
-    border: 1px solid #fde68a;
+    background: #fff7ed;
+    border-color: #fed7aa;
+    color: #c2410c;
   }
 
   .status-badge.feedback {
-    background: #e0f2fe;
-    color: #0369a1;
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    color: #334155;
   }
 
   .note-cell {
-    font-size: 13px;
-    max-width: 290px;
+    font-size: 12px;
+    max-width: 320px;
   }
 
   .reason-box {
     background: #fef2f2;
-    color: #b91c1c;
+    color: #991b1b;
     border: 1px solid #fecaca;
     padding: 6px 10px;
-    border-radius: 6px;
-    font-size: 12px;
+    border-radius: 3px;
+    font-size: 11px;
     line-height: 1.4;
   }
 
   .note-ok {
-    color: #10b981;
+    color: #166534;
     font-weight: 500;
   }
 
   .note-waiting {
-    color: #94a3b8;
-    font-style: italic;
+    color: #64748b;
   }
 
   .note-queued {
-    color: #0284c7;
-    font-size: 12px;
-    font-style: italic;
-    display: inline-block;
+    color: #475569;
+    font-size: 11px;
     line-height: 1.4;
   }
 
   .note-confirmed {
-    color: #b45309;
-    font-size: 12px;
+    color: #9a3412;
+    font-size: 11px;
     font-weight: 500;
-    display: inline-block;
     line-height: 1.4;
   }
 
   .ai-action-card {
-    background: #fffbeb;
-    border: 1px solid #fde68a;
-    border-radius: 8px;
+    background: #fff7ed;
+    border: 1px solid #fed7aa;
+    border-radius: 3px;
     padding: 8px 10px;
     display: flex;
     flex-direction: column;
     gap: 6px;
-    box-shadow: 0 1px 4px rgba(245, 158, 11, 0.08);
   }
 
   .card-warning-header {
@@ -528,25 +523,24 @@
   }
 
   .warning-title {
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 700;
-    color: #92400e;
+    color: #9a3412;
   }
 
   .issues-pill {
-    font-size: 11px;
-    background: #fee2e2;
-    color: #b91c1c;
+    font-size: 10px;
+    background: #fef2f2;
+    color: #991b1b;
     border: 1px solid #fecaca;
-    padding: 1px 6px;
-    border-radius: 4px;
-    font-weight: 500;
+    padding: 1px 5px;
+    border-radius: 2px;
   }
 
   .warning-reason-text {
     margin: 0;
     font-size: 11px;
-    color: #78350f;
+    color: #7c2d12;
     line-height: 1.35;
   }
 
@@ -558,19 +552,19 @@
   }
 
   .btn-action-send {
-    background: #f59e0b;
-    color: white;
-    border: none;
-    border-radius: 6px;
-    padding: 5px 10px;
+    background: #0f172a;
+    color: #ffffff;
+    border: 1px solid #0f172a;
+    border-radius: 3px;
+    padding: 4px 8px;
     font-size: 11px;
     font-weight: 600;
     cursor: pointer;
-    transition: background 0.15s ease;
+    transition: background-color 0.15s;
   }
 
   .btn-action-send:hover:not(:disabled) {
-    background: #d97706;
+    background: #1e293b;
   }
 
   .btn-action-send:disabled {
@@ -579,20 +573,19 @@
   }
 
   .btn-action-delete {
-    background: white;
-    color: #dc2626;
-    border: 1px solid #fca5a5;
-    border-radius: 6px;
-    padding: 5px 8px;
+    background: #ffffff;
+    color: #991b1b;
+    border: 1px solid #fecaca;
+    border-radius: 3px;
+    padding: 4px 8px;
     font-size: 11px;
     font-weight: 600;
     cursor: pointer;
-    transition: background 0.15s ease;
+    transition: background-color 0.15s;
   }
 
   .btn-action-delete:hover:not(:disabled) {
     background: #fef2f2;
-    border-color: #ef4444;
   }
 
   .btn-action-delete:disabled {
@@ -602,30 +595,20 @@
 
   .empty-state {
     text-align: center;
-    padding: 48px 24px;
+    padding: 36px 20px;
     color: #64748b;
   }
 
-  .empty-icon {
-    font-size: 44px;
-    display: block;
-    margin-bottom: 12px;
+  .empty-state p {
+    margin: 0 0 4px;
+    font-size: 14px;
+    color: #334155;
+    font-weight: 600;
   }
 
   .empty-sub {
-    font-size: 13px;
+    font-size: 12px;
     color: #94a3b8;
-    display: block;
-    margin-top: 6px;
-  }
-
-  .alert.error {
-    background: #fef2f2;
-    color: #991b1b;
-    padding: 12px 16px;
-    border-radius: 8px;
-    margin-bottom: 16px;
-    font-size: 14px;
   }
 
   /* Modal */
@@ -644,38 +627,47 @@
     position: relative;
     max-width: 90vw;
     max-height: 85vh;
-    background: #000;
-    border-radius: 12px;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
     overflow: hidden;
-    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5);
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.25);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .modal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 14px;
+    background: #0f172a;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .modal-close {
+    background: transparent;
+    color: #cbd5e1;
+    border: 1px solid #334155;
+    padding: 3px 8px;
+    border-radius: 3px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+
+  .modal-close:hover {
+    color: #ffffff;
+    background: #1e293b;
   }
 
   .modal-img {
     width: 100%;
     height: auto;
-    max-height: 80vh;
+    max-height: 75vh;
     object-fit: contain;
     display: block;
-  }
-
-  .modal-close {
-    position: absolute;
-    top: 12px;
-    right: 12px;
-    background: rgba(0, 0, 0, 0.6);
-    color: white;
-    border: none;
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
-    font-size: 18px;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .modal-close:hover {
-    background: rgba(0, 0, 0, 0.9);
+    background: #0f172a;
   }
 </style>
