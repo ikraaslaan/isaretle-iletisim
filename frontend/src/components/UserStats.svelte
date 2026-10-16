@@ -3,6 +3,7 @@
   import { getUserStats } from '../services/api.js';
 
   export let pendingCount = 0;
+  export let activeBatchCount = null;
 
   let stats = {
     total_submissions: 0,
@@ -14,6 +15,8 @@
   };
   let loading = false;
   let error = '';
+
+  $: quotaCount = activeBatchCount !== null ? activeBatchCount : stats.pending_count;
 
   export async function refresh() {
     loading = true;
@@ -86,11 +89,11 @@
     </div>
 
     <!-- 4. İncelemede (Kota) -->
-    <div class="stat-card {stats.pending_count >= 12 ? 'border-warn' : ''}">
+    <div class="stat-card {quotaCount >= 12 ? 'border-warn' : ''}">
       <div class="card-header-line">
         <span class="label">İNCELEMEDE</span>
-        <span class="quota-tag {stats.pending_count >= 12 ? 'full' : ''}">
-          {stats.pending_count} / 12 KOTA
+        <span class="quota-tag {quotaCount >= 12 ? 'full' : ''}">
+          {quotaCount} / 12 KOTA
         </span>
       </div>
       <div class="value-row">
@@ -98,7 +101,7 @@
         <span class="unit">Adet</span>
       </div>
       <span class="sub-hint">
-        {stats.pending_count >= 12 ? 'Kota Dolu (Yeni yükleme kapalı)' : `Kalan hak: ${Math.max(0, 12 - stats.pending_count)}`}
+        {quotaCount >= 12 ? 'Kota Dolu (Yeni yükleme kapalı)' : `Kalan hak: ${Math.max(0, 12 - quotaCount)}`}
       </span>
     </div>
 

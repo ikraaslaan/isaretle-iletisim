@@ -441,7 +441,16 @@
     }
   }
 
-  // Hakeme gönderme butonu tıklandığında: Sadece el karesi kırpılır ve hemen sunucuya yüklenir, AI arka planda kuyruğa alınır
+  export function startRetakeForSign(label) {
+    signLabel = label || '';
+    errorMessage = '';
+    successMessage = `"${signLabel}" işareti için yeni fotoğraf çekebilirsiniz.`;
+    captureMode = 'camera';
+    resetCapture();
+    startCamera();
+  }
+
+  // Pakete ekleme butonu tıklandığında: Sadece el karesi kırpılır, taslak pakete kaydedilir ve AI arka planda kuyruğa alınır
   async function handleSubmit() {
     errorMessage = '';
     successMessage = '';
@@ -464,9 +473,9 @@
       const croppedFile = await getCroppedFile();
       const currentLabel = signLabel.trim();
 
-      // Arka plan kuyruğuna gönder (Kullanıcı yapay zekayı beklemez, hemen yeni fotoğraf çekebilir)
+      // Taslak pakete kaydet, AI analizi arka planda çalışır
       await uploadSubmission(currentLabel, croppedFile, null);
-      successMessage = `"${currentLabel}" görseli sisteme iletildi. İnceleme sırasına alındı.`;
+      successMessage = `"${currentLabel}" görseli aktif pakete eklendi. Yapay zeka ön kontrolü başlatıldı.`;
       signLabel = '';
       resetCapture();
       dispatch('uploaded');
@@ -491,11 +500,11 @@
       <div class="title-with-badge">
         <h3>İşaret Görseli Kaydı</h3>
         <span class="quota-pill {isLimitReached ? 'full' : ''}">
-          {isLimitReached ? 'KOTA DOLDU (12/12)' : `KOTA: ${remainingQuota} / 12`}
+          {isLimitReached ? 'PAKET DOLDU (12/12)' : `PAKET KAPASİTESİ: ${pendingCount} / 12`}
         </span>
       </div>
       <p class="subtitle">
-        İşaret görselini kamera veya dosya üzerinden belirleyip sisteme iletiniz.
+        Çektiğiniz fotoğraflar doğrudan hakeme gitmez; önce aktif paketinize eklenir ve kalite skoru hesaplanır.
       </p>
     </div>
 
@@ -534,12 +543,12 @@
   {#if isLimitReached}
     <div class="limit-box">
       <div class="limit-content">
-        <h4>İnceleme Kotası Sınırı (12 / 12)</h4>
+        <h4>Paket Kapasitesi Doldu (12 / 12)</h4>
         <p>
-          İncelemede olan azami <strong>12 adet fotoğraf</strong> sınırına ulaşıldı.
+          Mevcut paketinizde azami <strong>12 adet fotoğraf</strong> sınırına ulaşıldı.
         </p>
         <span class="limit-desc">
-          Hakemler mevcut yüklemelerinizi sonuçlandırana kadar yeni kayıt yapılamaz.
+          Yeni paket ancak hakem mevcut paketinizi değerlendirdikten sonra açılacaktır. Henüz göndermediyseniz aşağıdaki paket dosyasından "Paketi Hakeme Gönder" butonuna basınız.
         </span>
       </div>
     </div>
@@ -745,9 +754,9 @@
           disabled={loading || (!capturedBlob && !selectedFile)}
         >
           {#if loading}
-            Kaydediliyor...
+            Pakete Ekleniyor...
           {:else}
-            Sisteme Kaydet ve İlet
+            Pakete Ekle
           {/if}
         </button>
       </div>

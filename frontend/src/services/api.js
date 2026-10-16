@@ -1,8 +1,5 @@
 const API_BASE = '/api';
 
-/**
- * Backend API isteklerini yöneten merkezi fonksiyon
- */
 async function request(endpoint, options = {}) {
   const token = localStorage.getItem('token');
   const headers = {
@@ -29,19 +26,15 @@ async function request(endpoint, options = {}) {
   return data;
 }
 
-// 1. Yeni Kullanıcı Kaydı (Register)
+// 1. Yeni Kullanıcı Kaydı
 export function registerUser(fullName, email, password) {
   return request('/auth/register', {
     method: 'POST',
-    body: JSON.stringify({
-      full_name: fullName,
-      email,
-      password,
-    }),
+    body: JSON.stringify({ full_name: fullName, email, password }),
   });
 }
 
-// 2. Kullanıcı / Admin Girişi (Login)
+// 2. Giriş
 export function loginUser(email, password) {
   return request('/auth/login', {
     method: 'POST',
@@ -49,45 +42,33 @@ export function loginUser(email, password) {
   });
 }
 
-// 3. Korumalı Kullanıcı Profili (Me)
+// 3. Oturum Bilgisi
 export function getMe() {
-  return request('/auth/me', {
-    method: 'GET',
-  });
+  return request('/auth/me', { method: 'GET' });
 }
 
-// 4. Yönetici - Yeni Hakem Oluştur (Create Referee)
+// 4. Yönetici - Hakem Oluştur
 export function createReferee(fullName, email, password) {
   return request('/admin/referees', {
     method: 'POST',
-    body: JSON.stringify({
-      full_name: fullName,
-      email,
-      password,
-    }),
+    body: JSON.stringify({ full_name: fullName, email, password }),
   });
 }
 
-// 5. Yönetici - Hakemleri Listele (List Referees)
+// 5. Yönetici - Hakemleri Listele
 export function listReferees() {
-  return request('/admin/referees', {
-    method: 'GET',
-  });
+  return request('/admin/referees', { method: 'GET' });
 }
 
-// 6. Yapay Zeka ile Fotoğraf Doğrulama (Ollama)
+// 6. Yapay Zeka Ön Kontrol (isteğe bağlı)
 export function checkPhotoWithAI(signLabel, imageFile) {
   const formData = new FormData();
   formData.append('sign_label', signLabel);
   formData.append('image', imageFile);
-
-  return request('/submissions/ai-check', {
-    method: 'POST',
-    body: formData,
-  });
+  return request('/submissions/ai-check', { method: 'POST', body: formData });
 }
 
-// 7. Fotoğraf ve Etiket Yükleme (Upload Submission)
+// 7. Fotoğraf Yükleme (Taslak Pakete)
 export function uploadSubmission(signLabel, imageFile, aiResult = null) {
   const formData = new FormData();
   formData.append('sign_label', signLabel);
@@ -95,70 +76,77 @@ export function uploadSubmission(signLabel, imageFile, aiResult = null) {
   if (aiResult) {
     formData.append('ai_result', JSON.stringify(aiResult));
   }
-
-  return request('/submissions', {
-    method: 'POST',
-    body: formData,
-  });
+  return request('/submissions', { method: 'POST', body: formData });
 }
 
-// 7. Kullanıcının Kendi Yüklemeleri (My Submissions)
+// 8. Kullanıcı Yüklemeleri (tüm - geriye uyumluluk)
 export function getMySubmissions() {
-  return request('/submissions/my', {
-    method: 'GET',
-  });
+  return request('/submissions/my', { method: 'GET' });
 }
 
-// 8. Kullanıcının İstatistikleri (User Stats)
+// 9. Kullanıcı İstatistikleri
 export function getUserStats() {
-  return request('/submissions/stats', {
-    method: 'GET',
-  });
+  return request('/submissions/stats', { method: 'GET' });
 }
 
-// 9. Düşük Skorlu Fotoğrafı Yine de Gönder (Confirm Submission)
+// 10. Fotoğrafı Pakette Sakla (Düşük LLM skoruna rağmen koru)
 export function confirmSubmission(id) {
-  return request(`/submissions/${id}/confirm`, {
-    method: 'POST',
-  });
+  return request(`/submissions/${id}/confirm`, { method: 'POST' });
 }
 
-// 10. Fotoğrafı Sil / Tekrar Çek (Delete Submission)
+// 11. Gönderi Sil
 export function deleteSubmission(id) {
-  return request(`/submissions/${id}`, {
-    method: 'DELETE',
+  return request(`/submissions/${id}`, { method: 'DELETE' });
+}
+
+// --- Paket (Batch) API ---
+
+// 12. Mevcut Taslak Paketi Getir (fotoğraflarıyla birlikte)
+export function getCurrentBatch() {
+  return request('/submissions/batch/current', { method: 'GET' });
+}
+
+// 13. Paketi Hakeme Gönder
+export function submitBatch(batchId) {
+  return request('/submissions/batch/submit', {
+    method: 'POST',
+    body: JSON.stringify({ batch_id: batchId }),
   });
 }
 
-// 11. Hakem - İncelenmeyi Bekleyen Kullanıcı Paketleri (Referee Batches)
+// 14. Tüm Paketleri Listele
+export function getUserBatches() {
+  return request('/submissions/batches', { method: 'GET' });
+}
+
+// 15. Belirli Bir Paketin İçeriğini Getir
+export function getBatchDetails(batchId) {
+  return request(`/submissions/batches/${batchId}`, { method: 'GET' });
+}
+
+// --- Hakem API ---
+
+// 16. Hakem - Bekleyen Kullanıcı Paketleri
 export function getRefereeBatches() {
-  return request('/referee/batches', {
-    method: 'GET',
-  });
+  return request('/referee/batches', { method: 'GET' });
 }
 
-// 12. Hakem - Kullanıcı Paketini Üzerine Kilitle (Claim Batch)
+// 17. Hakem - Paketi Kilitle
 export function claimRefereeBatch(userId) {
-  return request(`/referee/batches/${userId}/claim`, {
-    method: 'POST',
-  });
+  return request(`/referee/batches/${userId}/claim`, { method: 'POST' });
 }
 
-// 13. Hakem - Kullanıcı Paketini Havuza Bırak (Release Batch)
+// 18. Hakem - Paketi Bırak
 export function releaseRefereeBatch(userId) {
-  return request(`/referee/batches/${userId}/release`, {
-    method: 'POST',
-  });
+  return request(`/referee/batches/${userId}/release`, { method: 'POST' });
 }
 
-// 14. Hakem - Kullanıcının İncelenecek Fotoğraflarını Getir (Batch Submissions)
+// 19. Hakem - Paketteki Fotoğrafları Getir
 export function getRefereeBatchSubmissions(userId) {
-  return request(`/referee/batches/${userId}/submissions`, {
-    method: 'GET',
-  });
+  return request(`/referee/batches/${userId}/submissions`, { method: 'GET' });
 }
 
-// 15. Hakem - Fotoğrafa Karar Ver (Review Submission: approved / rejected / irrelevant)
+// 20. Hakem - Fotoğrafa Karar Ver
 export function reviewSubmissionByReferee(id, decision, note = '') {
   return request(`/referee/submissions/${id}/review`, {
     method: 'POST',
@@ -166,7 +154,7 @@ export function reviewSubmissionByReferee(id, decision, note = '') {
   });
 }
 
-// 16. Hakem - Kullanıcıyı Doğrudan Spama Sevk Et (Flag User As Spam)
+// 21. Hakem - Kullanıcıyı Spama Sevk Et
 export function flagUserAsSpam(userId, reason) {
   return request(`/referee/users/${userId}/spam`, {
     method: 'POST',
@@ -174,14 +162,12 @@ export function flagUserAsSpam(userId, reason) {
   });
 }
 
-// 17. Hakem - Kara Listedeki Kullanıcıları Listele (Get Blacklisted Users)
+// 22. Hakem - Kara Listedeki Kullanıcılar
 export function getBlacklistedUsers() {
-  return request('/referee/blacklist', {
-    method: 'GET',
-  });
+  return request('/referee/blacklist', { method: 'GET' });
 }
 
-// 18. Hakem - Kara Liste Kullanıcısına Oy Ver (Vote: ban / forgive)
+// 23. Hakem - Kara Liste Oy
 export function voteBlacklistUser(userId, vote, reason = '') {
   return request(`/referee/blacklist/${userId}/vote`, {
     method: 'POST',

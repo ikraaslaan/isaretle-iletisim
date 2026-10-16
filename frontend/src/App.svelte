@@ -6,21 +6,31 @@
   import AdminReferees from './components/AdminReferees.svelte';
   import UserStats from './components/UserStats.svelte';
   import UserUpload from './components/UserUpload.svelte';
-  import UserSubmissionsTable from './components/UserSubmissionsTable.svelte';
+  import BatchPanel from './components/BatchPanel.svelte';
   import RefereeDashboard from './components/RefereeDashboard.svelte';
   import { user } from './stores/auth.js';
 
   let activeTab = 'login'; // 'login' veya 'register'
   let statsComponent;
-  let tableComponent;
+  let uploadComponent;
+  let batchComponent;
   let pendingCount = 0;
+  let draftPhotoCount = 0;
 
-  function handleUploadSuccess() {
+  function handleUploadOrBatchChange() {
     if (statsComponent && typeof statsComponent.refresh === 'function') {
       statsComponent.refresh();
     }
-    if (tableComponent && typeof tableComponent.refresh === 'function') {
-      tableComponent.refresh();
+    if (batchComponent && typeof batchComponent.refresh === 'function') {
+      batchComponent.refresh();
+    }
+  }
+
+  function handleRetakeFromBatch(event) {
+    const signLabel = event.detail?.signLabel || '';
+    if (uploadComponent && typeof uploadComponent.startRetakeForSign === 'function') {
+      uploadComponent.startRetakeForSign(signLabel);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   }
 </script>
@@ -62,9 +72,23 @@
     <div class="dashboard-container">
       {#if $user.role === 'contributor'}
         <!-- Katılımcı Arayüzü -->
-        <UserStats bind:this={statsComponent} bind:pendingCount />
-        <UserUpload {pendingCount} on:uploaded={handleUploadSuccess} />
-        <UserSubmissionsTable bind:this={tableComponent} on:changed={handleUploadSuccess} />
+        <UserStats
+          bind:this={statsComponent}
+          bind:pendingCount
+          activeBatchCount={draftPhotoCount}
+        />
+        <UserUpload
+          bind:this={uploadComponent}
+          pendingCount={draftPhotoCount}
+          on:uploaded={handleUploadOrBatchChange}
+        />
+        <BatchPanel
+          bind:this={batchComponent}
+          bind:draftPhotoCount
+          on:changed={handleUploadOrBatchChange}
+          on:submitted={handleUploadOrBatchChange}
+          on:retake={handleRetakeFromBatch}
+        />
       {:else if $user.role === 'referee'}
         <!-- Hakem Paneli -->
         <RefereeDashboard />
