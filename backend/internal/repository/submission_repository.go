@@ -19,34 +19,46 @@ func NewSubmissionRepository(pool *pgxpool.Pool) *SubmissionRepository {
 	return &SubmissionRepository{pool: pool}
 }
 
-// CreateSubmission yeni fotoğraf yükleme kaydı oluşturur
+// CreateSubmission yeni fotoğraf yükleme kaydı oluşturur (geriye uyumluluk)
 func (r *SubmissionRepository) CreateSubmission(ctx context.Context, sub *models.Submission) error {
+	return r.CreateSubmissionInBatch(ctx, sub, "")
+}
+
+// CreateSubmissionInBatch fotoğrafı belirtilen pakete bağlı olarak oluşturur
+func (r *SubmissionRepository) CreateSubmissionInBatch(ctx context.Context, sub *models.Submission, batchID string) error {
 	var aiJSON []byte
 	if sub.AIValidationResult != nil {
 		aiJSON, _ = json.Marshal(sub.AIValidationResult)
 	}
 
-	query := `
+	var query string
+	var args []interface{}
+
+	if batchID != "" {
+		query = `
+	INSERT INTO submissions (user_id, sign_label, image_url, status, ai_validation_result, batch_id)
+	VALUES ($1, $2, $3, $4, $5, $6)
+	RETURNING id, created_at, COALESCE(updated_at, created_at);
+	`
+		args = []interface{}{sub.UserID, sub.SignLabel, sub.ImageURL, sub.Status, aiJSON, batchID}
+		sub.BatchID = &batchID
+	} else {
+		query = `
 	INSERT INTO submissions (user_id, sign_label, image_url, status, ai_validation_result)
 	VALUES ($1, $2, $3, $4, $5)
 	RETURNING id, created_at, COALESCE(updated_at, created_at);
 	`
+		args = []interface{}{sub.UserID, sub.SignLabel, sub.ImageURL, sub.Status, aiJSON}
+	}
 
-	return r.pool.QueryRow(
-		ctx,
-		query,
-		sub.UserID,
-		sub.SignLabel,
-		sub.ImageURL,
-		sub.Status,
-		aiJSON,
-	).Scan(&sub.ID, &sub.CreatedAt, &sub.UpdatedAt)
+	return r.pool.QueryRow(ctx, query, args...).Scan(&sub.ID, &sub.CreatedAt, &sub.UpdatedAt)
 }
+
 
 // GetSubmissionsByUserID kullanıcının yüklediği fotoğrafları listeler
 func (r *SubmissionRepository) GetSubmissionsByUserID(ctx context.Context, userID string) ([]models.Submission, error) {
 	query := `
-	SELECT id, user_id, COALESCE(sign_label, ''), image_url, status::text, rejection_reason, ai_validation_result, created_at, COALESCE(updated_at, created_at), referee_id, referee_decision, referee_note
+	SELECT id, user_id, batch_id::text, COALESCE(sign_label, ''), image_url, status::text, rejection_reason, ai_validation_result, created_at, COALESCE(updated_at, created_at), referee_id, referee_decision, referee_note
 	FROM submissions
 	WHERE user_id = $1
 	ORDER BY created_at DESC;
@@ -66,6 +78,7 @@ func (r *SubmissionRepository) GetSubmissionsByUserID(ctx context.Context, userI
 		if err := rows.Scan(
 			&s.ID,
 			&s.UserID,
+			&s.BatchID,
 			&s.SignLabel,
 			&s.ImageURL,
 			&statusStr,
@@ -98,7 +111,7 @@ func (r *SubmissionRepository) GetUserStats(ctx context.Context, userID string) 
 	SELECT 
 		COUNT(s.id) AS total,
 		COUNT(s.id) FILTER (WHERE s.status::text = 'approved') AS approved,
-		COUNT(s.id) FILTER (WHERE s.status::text IN ('pending', 'pending_ai', 'pending_review')) AS pending,
+		COUNT(s.id) FILTER (WHERE s.status::text IN ('draft', 'ai_pending', 'pending', 'pending_ai', 'pending_review')) AS pending,
 		COUNT(s.id) FILTER (WHERE s.status::text IN ('rejected', 'feedback', 'irrelevant')) AS rejected,
 		COALESCE(u.reputation_score, 50.00),
 		COALESCE(u.blacklist_status, 'none')
@@ -143,7 +156,7 @@ func (r *SubmissionRepository) UpdateAIValidationResult(ctx context.Context, id 
 // GetSubmissionByID tek bir gönderiyi ID ile getirir
 func (r *SubmissionRepository) GetSubmissionByID(ctx context.Context, id string) (*models.Submission, error) {
 	query := `
-	SELECT id, user_id, COALESCE(sign_label, ''), image_url, status::text, rejection_reason, ai_validation_result, created_at, COALESCE(updated_at, created_at), referee_id, referee_decision, referee_note
+	SELECT id, user_id, batch_id::text, COALESCE(sign_label, ''), image_url, status::text, rejection_reason, ai_validation_result, created_at, COALESCE(updated_at, created_at), referee_id, referee_decision, referee_note
 	FROM submissions
 	WHERE id = $1;
 	`
@@ -153,6 +166,7 @@ func (r *SubmissionRepository) GetSubmissionByID(ctx context.Context, id string)
 	err := r.pool.QueryRow(ctx, query, id).Scan(
 		&s.ID,
 		&s.UserID,
+		&s.BatchID,
 		&s.SignLabel,
 		&s.ImageURL,
 		&statusStr,

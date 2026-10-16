@@ -60,7 +60,9 @@ func (r *UserRepository) CreateUser(ctx context.Context, user *models.User) erro
 // GetUserByEmail e-posta adresine göre kullanıcıyı bulur
 func (r *UserRepository) GetUserByEmail(ctx context.Context, email string) (*models.User, error) {
 	query := `
-	SELECT id, email, password_hash, full_name, role, is_active, created_at, updated_at
+	SELECT id, email, password_hash, full_name, role, is_active,
+	       COALESCE(reputation_score, 50.00), COALESCE(blacklist_status, 'none'),
+	       blacklisted_reason, assigned_referee_id::text, created_at, updated_at
 	FROM users
 	WHERE LOWER(email) = LOWER($1);
 	`
@@ -73,6 +75,10 @@ func (r *UserRepository) GetUserByEmail(ctx context.Context, email string) (*mod
 		&user.FullName,
 		&user.Role,
 		&user.IsActive,
+		&user.ReputationScore,
+		&user.BlacklistStatus,
+		&user.BlacklistedReason,
+		&user.AssignedRefereeID,
 		&user.CreatedAt,
 		&user.UpdatedAt,
 	)
@@ -90,7 +96,9 @@ func (r *UserRepository) GetUserByEmail(ctx context.Context, email string) (*mod
 // GetUserByID kullanıcı kimliğine (ID) göre kullanıcıyı bulur
 func (r *UserRepository) GetUserByID(ctx context.Context, id string) (*models.User, error) {
 	query := `
-	SELECT id, email, password_hash, full_name, role, is_active, created_at, updated_at
+	SELECT id, email, password_hash, full_name, role, is_active,
+	       COALESCE(reputation_score, 50.00), COALESCE(blacklist_status, 'none'),
+	       blacklisted_reason, assigned_referee_id::text, created_at, updated_at
 	FROM users
 	WHERE id = $1;
 	`
@@ -103,6 +111,10 @@ func (r *UserRepository) GetUserByID(ctx context.Context, id string) (*models.Us
 		&user.FullName,
 		&user.Role,
 		&user.IsActive,
+		&user.ReputationScore,
+		&user.BlacklistStatus,
+		&user.BlacklistedReason,
+		&user.AssignedRefereeID,
 		&user.CreatedAt,
 		&user.UpdatedAt,
 	)
@@ -120,7 +132,9 @@ func (r *UserRepository) GetUserByID(ctx context.Context, id string) (*models.Us
 // GetUsersByRole belirtilen role sahip kullanıcıları listeler
 func (r *UserRepository) GetUsersByRole(ctx context.Context, role models.UserRole) ([]models.User, error) {
 	query := `
-	SELECT id, email, password_hash, full_name, role, is_active, created_at, updated_at
+	SELECT id, email, password_hash, full_name, role, is_active,
+	       COALESCE(reputation_score, 50.00), COALESCE(blacklist_status, 'none'),
+	       blacklisted_reason, assigned_referee_id::text, created_at, updated_at
 	FROM users
 	WHERE role = $1
 	ORDER BY created_at DESC;
@@ -142,6 +156,10 @@ func (r *UserRepository) GetUsersByRole(ctx context.Context, role models.UserRol
 			&u.FullName,
 			&u.Role,
 			&u.IsActive,
+			&u.ReputationScore,
+			&u.BlacklistStatus,
+			&u.BlacklistedReason,
+			&u.AssignedRefereeID,
 			&u.CreatedAt,
 			&u.UpdatedAt,
 		)

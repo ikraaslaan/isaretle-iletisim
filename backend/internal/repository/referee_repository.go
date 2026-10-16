@@ -41,11 +41,6 @@ func (r *RefereeRepository) GetPendingContributorBatches(ctx context.Context, cu
 	INNER JOIN submissions s ON s.user_id = u.id
 	LEFT JOIN users ref ON ref.id = u.assigned_referee_id
 	WHERE s.status = 'pending'
-	  AND s.ai_validation_result IS NOT NULL
-	  AND (
-		  COALESCE((s.ai_validation_result->>'passed')::boolean, false) = true 
-		  OR COALESCE((s.ai_validation_result->>'user_confirmed')::boolean, false) = true
-	  )
 	  AND COALESCE(u.blacklist_status, 'none') != 'banned'
 	GROUP BY u.id, u.full_name, u.email, u.reputation_score, u.blacklist_status, u.assigned_referee_id, ref.full_name
 	ORDER BY is_locked_to_me DESC, pending_count DESC, oldest_submission ASC;
@@ -151,11 +146,6 @@ func (r *RefereeRepository) GetContributorSubmissionsForReview(ctx context.Conte
 	FROM submissions
 	WHERE user_id = $1
 	  AND status = 'pending'
-	  AND ai_validation_result IS NOT NULL
-	  AND (
-		  COALESCE((ai_validation_result->>'passed')::boolean, false) = true 
-		  OR COALESCE((ai_validation_result->>'user_confirmed')::boolean, false) = true
-	  )
 	ORDER BY created_at ASC;
 	`
 	rows, err := r.pool.Query(ctx, subQuery, contributorID)
@@ -232,6 +222,25 @@ func (r *RefereeRepository) ReviewSubmission(ctx context.Context, submissionID, 
 	}
 	sub.UserID = currentUserID
 	sub.Status = models.SubmissionStatus(statusStr)
+
+	if sub.Status != models.StatusPending {
+		return nil, 0, errors.New("bu gönderi zaten değerlendirilmiş veya henüz hakem onayına sunulmamış")
+	}
+
+	// 1.b Kullanıcının başka bir hakeme zimmetli olmadığını doğrula
+	var assignedRefID *string
+	err = tx.QueryRow(ctx, `
+		SELECT assigned_referee_id::text
+		FROM users
+		WHERE id = $1
+		FOR UPDATE;
+	`, currentUserID).Scan(&assignedRefID)
+	if err != nil {
+		return nil, 0, fmt.Errorf("katılımcı bilgisi alınamadı: %w", err)
+	}
+	if assignedRefID != nil && *assignedRefID != refereeID {
+		return nil, 0, errors.New("bu kullanıcının fotoğrafları şu anda başka bir hakem tarafından inceleniyor")
+	}
 
 	// 2. Karar kuralları ve puanlama
 	var newStatus string
@@ -315,12 +324,7 @@ func (r *RefereeRepository) ReviewSubmission(ctx context.Context, submissionID, 
 		SELECT COUNT(*)
 		FROM submissions
 		WHERE user_id = $1
-		  AND status = 'pending'
-		  AND ai_validation_result IS NOT NULL
-		  AND (
-			  COALESCE((ai_validation_result->>'passed')::boolean, false) = true 
-			  OR COALESCE((ai_validation_result->>'user_confirmed')::boolean, false) = true
-		  );
+		  AND status = 'pending';
 	`, currentUserID).Scan(&remainingPending)
 	if err != nil {
 		return nil, 0, fmt.Errorf("kalan fotoğraf kontrolü yapılamadı: %w", err)
@@ -330,6 +334,15 @@ func (r *RefereeRepository) ReviewSubmission(ctx context.Context, submissionID, 
 	if remainingPending == 0 {
 		_, _ = tx.Exec(ctx, `UPDATE users SET assigned_referee_id = NULL WHERE id = $1;`, currentUserID)
 	}
+
+	// Kotası dolmuş ve içindeki tüm fotoğrafları hakem tarafından değerlendirilmiş paketleri 'completed' yap
+	_, _ = tx.Exec(ctx, `
+		UPDATE submission_batches b
+		SET status = 'completed', updated_at = NOW()
+		WHERE b.user_id = $1
+		  AND (SELECT COUNT(*) FROM submissions s WHERE s.batch_id = b.id) >= b.max_photos
+		  AND (SELECT COUNT(*) FROM submissions s WHERE s.batch_id = b.id AND s.status IN ('draft', 'ai_pending', 'pending')) = 0;
+	`, currentUserID)
 
 	if err := tx.Commit(ctx); err != nil {
 		return nil, 0, err
