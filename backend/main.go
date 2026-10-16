@@ -66,8 +66,14 @@ func main() {
 	submissionRepo := repository.NewSubmissionRepository(dbPool)
 	batchRepo := repository.NewBatchRepository(dbPool)
 	aiService := services.NewAIService(cfg.OllamaBaseURL, cfg.OllamaModel)
-	submissionService := services.NewSubmissionService(submissionRepo, batchRepo, fileStorage, aiService)
-	submissionHandler := api.NewSubmissionHandler(submissionService, aiService)
+	dictService, err := services.NewDictionaryService("./data/temiz_sozluk.json")
+	if err != nil {
+		log.Fatalf("❌ Sözlük dosyası yüklenemedi: %v", err)
+	}
+	log.Println("✅ İşaret dili sözlüğü (temiz_sozluk.json) belleğe yüklendi.")
+
+	submissionService := services.NewSubmissionService(submissionRepo, batchRepo, fileStorage, aiService, dictService)
+	submissionHandler := api.NewSubmissionHandler(submissionService, aiService, dictService)
 	batchHandler := api.NewBatchHandler(submissionService)
 
 	refereeRepo := repository.NewRefereeRepository(dbPool)
@@ -151,6 +157,10 @@ func main() {
 	authOnly := func(handler http.HandlerFunc) http.HandlerFunc {
 		return api.AuthMiddleware(cfg.JWTSecret, handler)
 	}
+
+	// Sözlük Etiket Listesi ve Arama Endpoint'i
+	mux.HandleFunc("GET /api/dictionary", authOnly(submissionHandler.SearchDictionary))
+	mux.HandleFunc("GET /dictionary", authOnly(submissionHandler.SearchDictionary))
 
 	// Yapay Zeka ile Doğrulama (Ollama)
 	mux.HandleFunc("POST /api/submissions/ai-check", authOnly(submissionHandler.AICheck))

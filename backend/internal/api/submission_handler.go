@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 
 	"isaretle-iletisim/backend/internal/models"
 	"isaretle-iletisim/backend/internal/services"
@@ -12,16 +13,38 @@ import (
 
 // SubmissionHandler fotoğraf yükleme ve listeleme HTTP işlemlerini yönetir
 type SubmissionHandler struct {
-	service   *services.SubmissionService
-	aiService *services.AIService
+	service     *services.SubmissionService
+	aiService   *services.AIService
+	dictService *services.DictionaryService
 }
 
 // NewSubmissionHandler yeni bir SubmissionHandler oluşturur
-func NewSubmissionHandler(service *services.SubmissionService, aiService *services.AIService) *SubmissionHandler {
+func NewSubmissionHandler(service *services.SubmissionService, aiService *services.AIService, dictService *services.DictionaryService) *SubmissionHandler {
 	return &SubmissionHandler{
-		service:   service,
-		aiService: aiService,
+		service:     service,
+		aiService:   aiService,
+		dictService: dictService,
 	}
+}
+
+// SearchDictionary sözlük listesindeki işaret etiketlerini filtreler (GET /api/dictionary)
+func (h *SubmissionHandler) SearchDictionary(w http.ResponseWriter, r *http.Request) {
+	if h.dictService == nil {
+		writeError(w, http.StatusServiceUnavailable, "Sözlük servisi kullanılamıyor.")
+		return
+	}
+
+	query := r.URL.Query().Get("q")
+	letter := r.URL.Query().Get("letter")
+	limit := 100
+	if lStr := r.URL.Query().Get("limit"); lStr != "" {
+		if parsed, err := strconv.Atoi(lStr); err == nil && parsed > 0 {
+			limit = parsed
+		}
+	}
+
+	res := h.dictService.Search(query, letter, limit)
+	writeJSON(w, http.StatusOK, res)
 }
 
 // AICheck fotoğrafı yapay zekaya (Ollama) analiz ettirir (POST /api/submissions/ai-check)
