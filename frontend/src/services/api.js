@@ -174,3 +174,13 @@ export function voteBlacklistUser(userId, vote, reason = '') {
     body: JSON.stringify({ vote, reason }),
   });
 }
+
+// 24. Sözlük - İşaret Etiketi Arama ve Listeleme
+export function searchDictionary(query = '', letter = '', limit = 100) {
+  const params = new URLSearchParams();
+  if (query) params.set('q', query);
+  if (letter) params.set('letter', letter);
+  if (limit) params.set('limit', String(limit));
+  return request(`/dictionary?${params.toString()}`, { method: 'GET' });
+}
+

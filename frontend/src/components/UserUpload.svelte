@@ -1,6 +1,6 @@
 <script>
-  import { tick, onDestroy, createEventDispatcher } from 'svelte';
-  import { uploadSubmission, checkPhotoWithAI } from '../services/api.js';
+  import { onMount, tick, onDestroy, createEventDispatcher } from 'svelte';
+  import { uploadSubmission, checkPhotoWithAI, searchDictionary } from '../services/api.js';
 
   const dispatch = createEventDispatcher();
 
@@ -16,6 +16,170 @@
 
   let signLabel = '';
   let captureMode = 'camera'; // 'camera' veya 'file'
+
+  // Sözlük (temiz_sozluk.json) Seçici State'leri
+  const ALPHABET = ['TÜMÜ', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'R', 'S', 'T', 'U', 'V', 'Y', 'Z'];
+  let dictOpen = false;
+  let dictQuery = '';
+  let activeLetter = 'TÜMÜ';
+  let dictItems = [];
+  let dictTotal = 0;
+  let dictLoading = false;
+  let localDictCache = null; // Tarayıcı içi hızlı yedek önbellek
+  let searchDebounceTimer = null;
+
+  function normalizeTr(str) {
+    if (!str) return '';
+    return str
+      .trim()
+      .replace(/[çÇ]/g, 'c')
+      .replace(/[ğĞ]/g, 'g')
+      .replace(/[ıIİ]/g, 'i')
+      .replace(/[öÖ]/g, 'o')
+      .replace(/[şŞ]/g, 's')
+      .replace(/[üÜ]/g, 'u')
+      .replace(/[âÂ]/g, 'a')
+      .replace(/[îÎ]/g, 'i')
+      .replace(/[ûÛ]/g, 'u')
+      .toLowerCase();
+  }
+
+  function getFirstLetterGroup(word) {
+    if (!word) return '#';
+    const trimmed = word.trim();
+    if (!trimmed) return '#';
+    const first = trimmed[0];
+    if (!/[a-zA-ZçÇğĞıIİöÖşŞüÜâÂîÎûÛ]/.test(first)) return '#';
+    return normalizeTr(first).toUpperCase();
+  }
+
+  async function ensureLocalDict() {
+    if (localDictCache) return localDictCache;
+    const res = await fetch('/temiz_sozluk.json');
+    if (!res.ok) throw new Error('Sözlük dosyası yüklenemedi');
+    const rawList = await res.json();
+    localDictCache = rawList.map((w) => {
+      const trimmed = String(w).trim();
+      const firstLetter = getFirstLetterGroup(trimmed);
+      return {
+        word: trimmed,
+        norm: normalizeTr(trimmed),
+        firstLetter,
+        isSingle: firstLetter !== '#' && !/[ ().,\-']/.test(trimmed),
+      };
+    });
+    return localDictCache;
+  }
+
+  function searchInLocalDict(entries, query, letter, limit = 100) {
+    const normQ = normalizeTr(query);
+    const normL = letter && letter !== 'TÜMÜ' ? letter.toUpperCase() : '';
+
+    if (!normQ) {
+      const singles = [];
+      const phrases = [];
+      let total = 0;
+      for (let i = 0; i < entries.length; i++) {
+        const e = entries[i];
+        if (normL) {
+          if (e.firstLetter !== normL) continue;
+        } else if (e.firstLetter === '#') {
+          continue;
+        }
+        total++;
+        if (e.isSingle) {
+          if (singles.length < limit) singles.push(e.word);
+        } else if (singles.length + phrases.length < limit) {
+          phrases.push(e.word);
+        }
+      }
+      return { items: singles.concat(phrases).slice(0, limit), total };
+    }
+
+    const exact = [];
+    const singlePrefix = [];
+    const phrasePrefix = [];
+    const contains = [];
+    let total = 0;
+
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      if (normL && e.firstLetter !== normL) continue;
+
+      if (e.norm === normQ) {
+        total++;
+        exact.push(e.word);
+      } else if (e.norm.startsWith(normQ)) {
+        total++;
+        if (e.isSingle) {
+          if (singlePrefix.length < limit) singlePrefix.push(e.word);
+        } else if (phrasePrefix.length < limit) {
+          phrasePrefix.push(e.word);
+        }
+      } else if (e.norm.includes(normQ)) {
+        total++;
+        if (contains.length < limit) contains.push(e.word);
+      }
+    }
+
+    const combined = exact.concat(singlePrefix, phrasePrefix, contains).slice(0, limit);
+    return { items: combined, total };
+  }
+
+  async function loadDictionaryItems(query = dictQuery, letter = activeLetter) {
+    dictLoading = true;
+    try {
+      if (localDictCache) {
+        const res = searchInLocalDict(localDictCache, query, letter, 100);
+        dictItems = res.items;
+        dictTotal = res.total;
+        return;
+      }
+      try {
+        const apiRes = await searchDictionary(query, letter === 'TÜMÜ' ? '' : letter, 100);
+        if (apiRes && Array.isArray(apiRes.items)) {
+          dictItems = apiRes.items;
+          dictTotal = apiRes.total || apiRes.items.length;
+          return;
+        }
+      } catch (_) {
+        // Backend yeniden başlatılmamışsa yerel JSON sözlüğünden yükle
+      }
+      const entries = await ensureLocalDict();
+      const res = searchInLocalDict(entries, query, letter, 100);
+      dictItems = res.items;
+      dictTotal = res.total;
+    } catch (err) {
+      console.error('Sözlük yükleme hatası:', err);
+    } finally {
+      dictLoading = false;
+    }
+  }
+
+  function handleDictQueryInput(e) {
+    dictQuery = e.target.value;
+    if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = setTimeout(() => {
+      loadDictionaryItems(dictQuery, activeLetter);
+    }, 120);
+  }
+
+  function handleLetterSelect(letter) {
+    activeLetter = letter;
+    loadDictionaryItems(dictQuery, activeLetter);
+  }
+
+  function selectDictionaryWord(word) {
+    signLabel = word;
+    dictOpen = false;
+    errorMessage = '';
+  }
+
+  function clearSelectedLabel() {
+    signLabel = '';
+    dictOpen = true;
+    loadDictionaryItems(dictQuery, activeLetter);
+  }
 
   // Yapay Zeka (Ollama gemma4:12b) state'leri
   let aiChecking = false;
@@ -213,6 +377,10 @@
           showWarningConfirm = false;
           aiResult = null;
           latestCroppedFile = null;
+          if (!signLabel) {
+            dictOpen = true;
+            loadDictionaryItems(dictQuery, activeLetter);
+          }
         }
       },
       'image/jpeg',
@@ -233,6 +401,10 @@
     showWarningConfirm = false;
     aiResult = null;
     latestCroppedFile = null;
+    if (!signLabel) {
+      dictOpen = true;
+      loadDictionaryItems(dictQuery, activeLetter);
+    }
   }
 
   // Fotoğraf yüklendiğinde kırpma alanını başlat
@@ -443,6 +615,7 @@
 
   export function startRetakeForSign(label) {
     signLabel = label || '';
+    dictOpen = !signLabel;
     errorMessage = '';
     successMessage = `"${signLabel}" işareti için yeni fotoğraf çekebilirsiniz.`;
     captureMode = 'camera';
@@ -456,7 +629,9 @@
     successMessage = '';
 
     if (!signLabel.trim()) {
-      errorMessage = 'Lütfen yaptığınız işaretin adını yazınız (Örn: Merhaba, Teşekkürler).';
+      errorMessage = 'Lütfen sözlük listesinden yaptığınız işaretin etiketini seçiniz.';
+      dictOpen = true;
+      loadDictionaryItems(dictQuery, activeLetter);
       return;
     }
 
@@ -477,6 +652,8 @@
       await uploadSubmission(currentLabel, croppedFile, null);
       successMessage = `"${currentLabel}" görseli aktif pakete eklendi. Yapay zeka ön kontrolü başlatıldı.`;
       signLabel = '';
+      dictQuery = '';
+      dictOpen = false;
       resetCapture();
       dispatch('uploaded');
     } catch (err) {
@@ -486,8 +663,15 @@
     }
   }
 
+  onMount(() => {
+    loadDictionaryItems('', 'TÜMÜ');
+  });
+
   onDestroy(() => {
     stopCamera();
+    if (searchDebounceTimer) {
+      clearTimeout(searchDebounceTimer);
+    }
     if (previewUrl) {
       URL.revokeObjectURL(previewUrl);
     }
@@ -504,7 +688,7 @@
         </span>
       </div>
       <p class="subtitle">
-        Çektiğiniz fotoğraflar doğrudan hakeme gitmez; önce aktif paketinize eklenir ve kalite skoru hesaplanır.
+        Fotoğrafınızı çektikten sonra sözlük listesinden yaptığınız işaretin etiketini seçerek paketinize ekleyiniz.
       </p>
     </div>
 
@@ -554,19 +738,7 @@
     </div>
   {:else}
     <form on:submit|preventDefault={handleSubmit} class="form">
-      <div class="form-group">
-        <label for="sign-label">İşaret Adı / Etiketi <span class="required">*</span></label>
-        <input
-          id="sign-label"
-          type="text"
-          placeholder="Örn: Merhaba, Teşekkür, Su, Ev..."
-          bind:value={signLabel}
-          disabled={loading}
-          class="text-input"
-          required
-        />
-      </div>
-
+      <!-- 1. Adım: Kamera / Dosya Çekimi ve Kırpma Alanı -->
       <div class="capture-area">
         <canvas bind:this={canvasElement} style="display: none;"></canvas>
 
@@ -737,6 +909,143 @@
         {/if}
       </div>
 
+      <!-- 2. Adım: Sözlükten İşaret Etiketi Seçimi -->
+      <div class="form-group dict-section {previewUrl && !signLabel ? 'highlight-step' : ''}">
+        <div class="dict-label-row">
+          <label for="dict-search-input">
+            İşaret Adı / Etiketi (Sözlükten Seçiniz) <span class="required">*</span>
+          </label>
+          {#if previewUrl && !signLabel}
+            <span class="step-badge">Fotoğraf çekildi — Lütfen aşağıdan işaret etiketini seçiniz</span>
+          {/if}
+        </div>
+
+        {#if signLabel && !dictOpen}
+          <!-- Seçilmiş Etiket Gösterimi -->
+          <div class="selected-label-box">
+            <div class="selected-label-info">
+              <span class="selected-tag">SEÇİLEN ETİKET</span>
+              <strong class="selected-word">{signLabel.toLocaleUpperCase('tr-TR')}</strong>
+            </div>
+            <div class="selected-actions">
+              <button
+                type="button"
+                class="btn-change-label"
+                disabled={loading}
+                on:click={() => {
+                  dictOpen = true;
+                  loadDictionaryItems(dictQuery, activeLetter);
+                }}
+              >
+                Etiketi Değiştir
+              </button>
+              <button
+                type="button"
+                class="btn-clear-label"
+                disabled={loading}
+                on:click={clearSelectedLabel}
+              >
+                Temizle
+              </button>
+            </div>
+          </div>
+        {:else}
+          <!-- Sözlükten Seçim Açma / Arama ve Seçme Paneli -->
+          {#if !dictOpen}
+            <button
+              type="button"
+              class="dict-trigger-btn"
+              on:click={() => {
+                dictOpen = true;
+                loadDictionaryItems(dictQuery, activeLetter);
+              }}
+            >
+              <span>Sözlük Listesinden İşaret Etiketi Seçmek İçin Tıklayınız...</span>
+              <span class="dict-trigger-tag">SÖZLÜKTEN SEÇ</span>
+            </button>
+          {:else}
+            <div class="dict-picker-card">
+              <div class="dict-search-bar">
+                <input
+                  id="dict-search-input"
+                  type="text"
+                  placeholder="Sözlükte kelime filtrele (Örn: merhaba, su, ev, teşekkür)..."
+                  value={dictQuery}
+                  on:input={handleDictQueryInput}
+                  class="dict-search-input"
+                  autocomplete="off"
+                />
+                {#if dictQuery}
+                  <button
+                    type="button"
+                    class="dict-clear-query"
+                    on:click={() => {
+                      dictQuery = '';
+                      loadDictionaryItems('', activeLetter);
+                    }}
+                  >
+                    Aramayı Temizle
+                  </button>
+                {/if}
+                {#if signLabel}
+                  <button
+                    type="button"
+                    class="dict-close-btn"
+                    on:click={() => (dictOpen = false)}
+                  >
+                    Kapat
+                  </button>
+                {/if}
+              </div>
+
+              <!-- Harf Sekmeleri -->
+              <div class="dict-alphabet-bar">
+                {#each ALPHABET as letter}
+                  <button
+                    type="button"
+                    class="alpha-btn {activeLetter === letter ? 'active' : ''}"
+                    on:click={() => handleLetterSelect(letter)}
+                  >
+                    {letter}
+                  </button>
+                {/each}
+              </div>
+
+              <!-- Sonuç Sayısı ve Liste -->
+              <div class="dict-meta-bar">
+                <span>
+                  {#if dictLoading}
+                    Sözlük taranıyor...
+                  {:else}
+                    Toplam <strong>{dictTotal.toLocaleString('tr-TR')}</strong> eşleşen kayıttan ilk <strong>{dictItems.length}</strong> tanesi listeleniyor (Seçmek için kelimeye tıklayınız)
+                  {/if}
+                </span>
+              </div>
+
+              {#if dictLoading}
+                <div class="dict-empty">Sözlük verileri yükleniyor...</div>
+              {:else if dictItems.length === 0}
+                <div class="dict-empty">
+                  Aramanızla eşleşen sözlük maddesi bulunamadı. Farklı bir harf veya kelime deneyiniz.
+                </div>
+              {:else}
+                <div class="dict-options-grid">
+                  {#each dictItems as item}
+                    <button
+                      type="button"
+                      class="dict-option-btn {signLabel === item ? 'selected' : ''}"
+                      on:click={() => selectDictionaryWord(item)}
+                    >
+                      {item}
+                    </button>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          {/if}
+        {/if}
+      </div>
+
       <div class="submit-action">
         {#if previewUrl}
           <button
@@ -751,10 +1060,12 @@
         <button
           type="submit"
           class="btn submit-btn"
-          disabled={loading || (!capturedBlob && !selectedFile)}
+          disabled={loading || (!capturedBlob && !selectedFile) || !signLabel}
         >
           {#if loading}
             Pakete Ekleniyor...
+          {:else if !signLabel && (capturedBlob || selectedFile)}
+            Önce Sözlükten Etiket Seçiniz
           {:else}
             Pakete Ekle
           {/if}
@@ -901,22 +1212,6 @@
 
   .required {
     color: #b91c1c;
-  }
-
-  .text-input {
-    padding: 9px 12px;
-    border: 1px solid #cbd5e1;
-    border-radius: 4px;
-    font-size: 14px;
-    color: #0f172a;
-    background: #ffffff;
-    outline: none;
-    transition: border-color 0.15s;
-  }
-
-  .text-input:focus {
-    border-color: #0f172a;
-    box-shadow: 0 0 0 1px #0f172a;
   }
 
   .capture-area {
@@ -1382,5 +1677,283 @@
 
   .retake-alt-btn:hover:not(:disabled) {
     background: #f1f5f9;
+  }
+
+  /* Sözlük Seçici Alanı Stilleri */
+  .dict-section {
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    padding: 16px;
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+
+  .dict-section.highlight-step {
+    border-color: #0f172a;
+    background: #ffffff;
+    box-shadow: 0 0 0 1px #0f172a;
+  }
+
+  .dict-label-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+
+  .step-badge {
+    font-size: 11px;
+    font-weight: 700;
+    color: #0f172a;
+    background: #e2e8f0;
+    padding: 3px 8px;
+    border-radius: 3px;
+    letter-spacing: 0.02em;
+  }
+
+  .selected-label-box {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    background: #f0fdf4;
+    border: 1px solid #bbf7d0;
+    border-radius: 4px;
+    padding: 12px 16px;
+  }
+
+  .selected-label-info {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .selected-tag {
+    font-size: 10px;
+    font-weight: 800;
+    color: #166534;
+    background: #dcfce7;
+    border: 1px solid #86efac;
+    padding: 2px 6px;
+    border-radius: 3px;
+    letter-spacing: 0.05em;
+  }
+
+  .selected-word {
+    font-size: 16px;
+    font-weight: 800;
+    color: #0f172a;
+    letter-spacing: 0.02em;
+  }
+
+  .selected-actions {
+    display: flex;
+    gap: 8px;
+  }
+
+  .btn-change-label {
+    background: #0f172a;
+    color: #ffffff;
+    border: 1px solid #0f172a;
+    padding: 6px 12px;
+    border-radius: 3px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .btn-change-label:hover:not(:disabled) {
+    background: #1e293b;
+  }
+
+  .btn-clear-label {
+    background: #ffffff;
+    color: #475569;
+    border: 1px solid #cbd5e1;
+    padding: 6px 10px;
+    border-radius: 3px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .btn-clear-label:hover:not(:disabled) {
+    background: #f1f5f9;
+    color: #0f172a;
+  }
+
+  .dict-trigger-btn {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    background: #ffffff;
+    border: 1px solid #94a3b8;
+    border-radius: 4px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #334155;
+    cursor: pointer;
+    text-align: left;
+    transition: border-color 0.15s, background-color 0.15s;
+  }
+
+  .dict-trigger-btn:hover {
+    border-color: #0f172a;
+    background: #f8fafc;
+  }
+
+  .dict-trigger-tag {
+    background: #0f172a;
+    color: #ffffff;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 4px 8px;
+    border-radius: 3px;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+
+  .dict-picker-card {
+    background: #ffffff;
+    border: 1px solid #94a3b8;
+    border-radius: 4px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .dict-search-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    background: #f8fafc;
+    border-bottom: 1px solid #e2e8f0;
+  }
+
+  .dict-search-input {
+    flex: 1;
+    padding: 8px 12px;
+    border: 1px solid #cbd5e1;
+    border-radius: 3px;
+    font-size: 13px;
+    color: #0f172a;
+    background: #ffffff;
+    outline: none;
+  }
+
+  .dict-search-input:focus {
+    border-color: #0f172a;
+  }
+
+  .dict-clear-query,
+  .dict-close-btn {
+    padding: 7px 10px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #334155;
+    border-radius: 3px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .dict-clear-query:hover,
+  .dict-close-btn:hover {
+    background: #e2e8f0;
+  }
+
+  .dict-alphabet-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 8px 12px;
+    background: #f1f5f9;
+    border-bottom: 1px solid #e2e8f0;
+  }
+
+  .alpha-btn {
+    padding: 4px 8px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #334155;
+    border-radius: 2px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    min-width: 28px;
+    text-align: center;
+  }
+
+  .alpha-btn:hover {
+    background: #e2e8f0;
+    color: #0f172a;
+  }
+
+  .alpha-btn.active {
+    background: #0f172a;
+    color: #ffffff;
+    border-color: #0f172a;
+  }
+
+  .dict-meta-bar {
+    padding: 6px 12px;
+    font-size: 11px;
+    color: #64748b;
+    background: #ffffff;
+    border-bottom: 1px solid #f1f5f9;
+  }
+
+  .dict-empty {
+    padding: 24px 16px;
+    text-align: center;
+    font-size: 13px;
+    color: #64748b;
+  }
+
+  .dict-options-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: 6px;
+    padding: 10px 12px;
+    max-height: 240px;
+    overflow-y: auto;
+    background: #ffffff;
+  }
+
+  .dict-option-btn {
+    padding: 7px 10px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 3px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #1e293b;
+    text-align: left;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+  }
+
+  .dict-option-btn:hover {
+    background: #0f172a;
+    color: #ffffff;
+    border-color: #0f172a;
+  }
+
+  .dict-option-btn.selected {
+    background: #166534;
+    color: #ffffff;
+    border-color: #166534;
   }
 </style>
