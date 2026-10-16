@@ -64,13 +64,16 @@ func main() {
 	adminHandler := api.NewAdminHandler(adminService)
 
 	submissionRepo := repository.NewSubmissionRepository(dbPool)
+	batchRepo := repository.NewBatchRepository(dbPool)
 	aiService := services.NewAIService(cfg.OllamaBaseURL, cfg.OllamaModel)
-	submissionService := services.NewSubmissionService(submissionRepo, fileStorage, aiService)
+	submissionService := services.NewSubmissionService(submissionRepo, batchRepo, fileStorage, aiService)
 	submissionHandler := api.NewSubmissionHandler(submissionService, aiService)
+	batchHandler := api.NewBatchHandler(submissionService)
 
 	refereeRepo := repository.NewRefereeRepository(dbPool)
 	refereeService := services.NewRefereeService(refereeRepo)
 	refereeHandler := api.NewRefereeHandler(refereeService)
+
 
 	// 5. HTTP Yönlendirici (ServeMux)
 	mux := http.NewServeMux()
@@ -167,6 +170,20 @@ func main() {
 
 	mux.HandleFunc("DELETE /api/submissions/{id}", authOnly(submissionHandler.DeleteSubmission))
 	mux.HandleFunc("DELETE /submissions/{id}", authOnly(submissionHandler.DeleteSubmission))
+
+	// Paket (Batch) Yönetimi - Taslak paket görüntüleme ve hakeme gönderme
+	mux.HandleFunc("GET /api/submissions/batch/current", authOnly(batchHandler.GetCurrentBatch))
+	mux.HandleFunc("GET /submissions/batch/current", authOnly(batchHandler.GetCurrentBatch))
+
+	mux.HandleFunc("POST /api/submissions/batch/submit", authOnly(batchHandler.SubmitBatch))
+	mux.HandleFunc("POST /submissions/batch/submit", authOnly(batchHandler.SubmitBatch))
+
+	mux.HandleFunc("GET /api/submissions/batches", authOnly(batchHandler.GetUserBatches))
+	mux.HandleFunc("GET /submissions/batches", authOnly(batchHandler.GetUserBatches))
+
+	mux.HandleFunc("GET /api/submissions/batches/{id}", authOnly(batchHandler.GetBatchDetails))
+	mux.HandleFunc("GET /submissions/batches/{id}", authOnly(batchHandler.GetBatchDetails))
+
 
 	// CORS ve URL sonundaki slash (/) işaretini temizleyen ve gelen istekleri loglayan ara yazılım
 	var rootHandler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
