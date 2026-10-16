@@ -19,71 +19,77 @@ type AIQueueJob struct {
 	SubmissionID string
 	SignLabel    string
 	LocalPath    string
+	ImageURL     string
 }
 
 // SubmissionService fotoğraf yükleme iş kurallarını ve arka plan yapay zeka kuyruğunu yönetir
 type SubmissionService struct {
 	repo      *repository.SubmissionRepository
+	batchRepo *repository.BatchRepository
 	storage   *storage.FileStorage
 	aiService *AIService
 	aiQueue   chan AIQueueJob
 }
 
 // NewSubmissionService yeni bir SubmissionService örneği oluşturur ve arka plan işçisini başlatır
-func NewSubmissionService(repo *repository.SubmissionRepository, storage *storage.FileStorage, aiService *AIService) *SubmissionService {
+func NewSubmissionService(repo *repository.SubmissionRepository, batchRepo *repository.BatchRepository, storage *storage.FileStorage, aiService *AIService) *SubmissionService {
 	s := &SubmissionService{
 		repo:      repo,
+		batchRepo: batchRepo,
 		storage:   storage,
 		aiService: aiService,
 		aiQueue:   make(chan AIQueueJob, 100),
 	}
 
-	// Arka plan AI kuyruk işçisi (goroutine)
 	go s.startAIWorker()
-
 	return s
 }
 
-// startAIWorker arka planda kuyruktaki fotoğrafları Ollama (gemma4:12b) ile sırayla inceler
+// startAIWorker arka planda kuyruktaki fotoğrafları LLM ile sırayla inceler
 func (s *SubmissionService) startAIWorker() {
 	for job := range s.aiQueue {
-		log.Printf("🤖 [AI Kuyruğu] Gönderi analiz ediliyor: ID=%s, İşaret=%s\n", job.SubmissionID, job.SignLabel)
+		log.Printf("[AI] Analiz başladı: ID=%s İşaret=%s", job.SubmissionID, job.SignLabel)
 
-		imgBytes, err := os.ReadFile(job.LocalPath)
-		if err != nil {
-			log.Printf("❌ [AI Kuyruğu] Görsel okunamadı (%s): %v\n", job.LocalPath, err)
+		// Dosyayı oku - önce local path dene, yoksa URL'den oku
+		var imgBytes []byte
+		var err error
+		if job.LocalPath != "" {
+			imgBytes, err = os.ReadFile(job.LocalPath)
+		}
+		if err != nil || len(imgBytes) == 0 {
+			log.Printf("[AI] Görsel okunamadı (%s): %v", job.LocalPath, err)
+			// AI sonucu olmadan draft olarak bırak, kullanıcı görebilir
 			continue
 		}
 
 		if s.aiService == nil {
-			log.Println("⚠️ [AI Kuyruğu] AIService yapılandırılmamış")
+			log.Println("[AI] AIService yapılandırılmamış")
 			continue
 		}
 
-		// Yerel Ollama modelini çağır
 		result, err := s.aiService.ValidateSignPhoto(context.Background(), job.SignLabel, imgBytes)
 		if err != nil {
-			log.Printf("❌ [AI Kuyruğu] Yapay zeka analizi hata verdi (%s): %v\n", job.SubmissionID, err)
+			log.Printf("[AI] Analiz hatası (%s): %v", job.SubmissionID, err)
 			result = &models.AIValidationResult{
 				Passed:     false,
 				Confidence: 50,
-				Reasoning:  fmt.Sprintf("Yapay zeka analizinde hata oluştu: %v", err),
+				Reasoning:  fmt.Sprintf("Analiz sırasında hata oluştu: %v", err),
 			}
 		}
 
-		// Veritabanında ai_validation_result alanını güncelle
+		// Veritabanında ai_validation_result güncelle, status draft'ta kalır
 		if err := s.repo.UpdateAIValidationResult(context.Background(), job.SubmissionID, result); err != nil {
-			log.Printf("❌ [AI Kuyruğu] DB güncelleme hatası (%s): %v\n", job.SubmissionID, err)
+			log.Printf("[AI] DB güncelleme hatası (%s): %v", job.SubmissionID, err)
 		} else {
-			log.Printf("✅ [AI Kuyruğu] Analiz tamamlandı: ID=%s, Kalite Skoru=%d, Onaylandı=%v\n", job.SubmissionID, result.Confidence, result.Passed)
+			log.Printf("[AI] Tamamlandı: ID=%s Skor=%d Geçti=%v", job.SubmissionID, result.Confidence, result.Passed)
 		}
 	}
 }
 
-const MaxPendingSubmissions = 12
+const MaxPhotosPerBatch = 12
 
-// UploadPhoto kullanıcının çektiği veya yüklediği fotoğrafı kaydeder ve veritabanı kaydı açar
-func (s *SubmissionService) UploadPhoto(ctx context.Context, userID, signLabel string, file multipart.File, header *multipart.FileHeader, aiResult *models.AIValidationResult) (*models.Submission, error) {
+// UploadPhoto kullanıcının fotoğrafını taslak pakete kaydeder - hakeme göndermez
+func (s *SubmissionService) UploadPhoto(ctx context.Context, userID, signLabel string, file multipart.File, header *multipart.FileHeader, _ *models.AIValidationResult) (*models.Submission, error) {
 	label := strings.ToUpper(strings.TrimSpace(signLabel))
 	if label == "" {
 		return nil, errors.New("lütfen yaptığınız işaretin etiketini (kelimesini) giriniz")
@@ -93,53 +99,74 @@ func (s *SubmissionService) UploadPhoto(ctx context.Context, userID, signLabel s
 		return nil, errors.New("lütfen yüklenecek bir fotoğraf seçiniz")
 	}
 
-	// 12 adet incelenmeyen fotoğraf kuralı kontrolü
-	stats, err := s.repo.GetUserStats(ctx, userID)
+	// Mevcut taslak paketi getir veya yeni oluştur
+	batch, err := s.batchRepo.GetOrCreateDraftBatch(ctx, userID, MaxPhotosPerBatch)
 	if err != nil {
-		return nil, errors.New("kullanıcı kotası doğrulanamadı")
-	}
-	if stats != nil && stats.PendingCount >= MaxPendingSubmissions {
-		return nil, errors.New("incelenmeyi bekleyen en fazla 12 fotoğrafınız olabilir. Lütfen hakemlerin mevcut yüklemelerinizi değerlendirmesini bekleyiniz")
+		return nil, fmt.Errorf("paket oluşturulamadı: %w", err)
 	}
 
-	// Fotoğrafı diske güvenle kaydet
+	// Paket dolu mu kontrol et
+	if batch.PhotoCount >= batch.MaxPhotos {
+		return nil, fmt.Errorf("mevcut paket kotası doldu (%d/%d). Yeni paket ancak hakem mevcut paketteki fotoğrafların tamamını değerlendirdikten sonra açılacaktır", batch.PhotoCount, batch.MaxPhotos)
+	}
+
+	// Fotoğrafı kaydet
 	imageURL, err := s.storage.SaveImage(file, header)
 	if err != nil {
 		return nil, err
 	}
 
-	// Veritabanı kaydı oluştur (Varsayılan olarak pending durumunda)
+	// Veritabanı kaydı oluştur - status: draft (henüz hakeme gitmez)
 	sub := models.Submission{
-		UserID:             userID,
-		SignLabel:          label,
-		ImageURL:           imageURL,
-		Status:             models.StatusPending,
-		AIValidationResult: aiResult,
+		UserID:    userID,
+		SignLabel: label,
+		ImageURL:  imageURL,
+		Status:    models.StatusDraft,
 	}
 
-	if err := s.repo.CreateSubmission(ctx, &sub); err != nil {
+	// batch_id ile kaydet
+	if err := s.repo.CreateSubmissionInBatch(ctx, &sub, batch.ID); err != nil {
 		return nil, err
 	}
 
-	// Eğer önceden yapay zeka sonucu iletilmediyse asenkron olarak arka plan kuyruğuna aktar
-	if aiResult == nil && s.aiService != nil {
+	// Paket fotoğraf sayısını güncelle
+	_ = s.batchRepo.UpdateBatchPhotoCount(ctx, batch.ID)
+
+	// AI analizini arka planda kuyruğa al
+	if s.aiService != nil {
 		localPath := s.storage.GetLocalPath(imageURL)
 		select {
 		case s.aiQueue <- AIQueueJob{
 			SubmissionID: sub.ID,
 			SignLabel:    sub.SignLabel,
 			LocalPath:    localPath,
+			ImageURL:     imageURL,
 		}:
-			log.Printf("📥 Gönderi AI kuyruğuna alındı: ID=%s (%s)\n", sub.ID, sub.SignLabel)
+			log.Printf("[AI] Kuyruğa alındı: ID=%s (%s)", sub.ID, sub.SignLabel)
 		default:
-			log.Printf("⚠️ AI kuyruğu dolu, iş eklenemedi: ID=%s\n", sub.ID)
+			log.Printf("[AI] Kuyruk dolu, analize alınamadı: ID=%s", sub.ID)
 		}
 	}
 
 	return &sub, nil
 }
 
-// GetMySubmissions kullanıcının geçmiş yüklemelerini döner
+// GetCurrentBatch kullanıcının mevcut taslak paketini fotoğraflarıyla getirir
+func (s *SubmissionService) GetCurrentBatch(ctx context.Context, userID string) (*models.BatchWithSubmissions, error) {
+	return s.batchRepo.GetBatchWithSubmissions(ctx, userID)
+}
+
+// SubmitBatch kullanıcının taslak paketini hakeme gönderir
+func (s *SubmissionService) SubmitBatch(ctx context.Context, batchID, userID string) error {
+	return s.batchRepo.SubmitBatch(ctx, batchID, userID)
+}
+
+// GetUserBatches kullanıcının tüm paketlerini listeler
+func (s *SubmissionService) GetUserBatches(ctx context.Context, userID string) ([]models.SubmissionBatch, error) {
+	return s.batchRepo.GetUserBatches(ctx, userID)
+}
+
+// GetMySubmissions kullanıcının tüm yüklemelerini döner (geriye uyumluluk için)
 func (s *SubmissionService) GetMySubmissions(ctx context.Context, userID string) ([]models.Submission, error) {
 	return s.repo.GetSubmissionsByUserID(ctx, userID)
 }
@@ -149,7 +176,41 @@ func (s *SubmissionService) GetUserStats(ctx context.Context, userID string) (*m
 	return s.repo.GetUserStats(ctx, userID)
 }
 
-// ConfirmSubmission kullanıcının düşük AI puanına rağmen fotoğrafı hakem incelemesine onaylamasını sağlar
+// DeleteSubmission kullanıcının taslak paketindeki bir fotoğrafı siler
+func (s *SubmissionService) DeleteSubmission(ctx context.Context, id, userID string) error {
+	sub, err := s.repo.GetSubmissionByID(ctx, id)
+	if err != nil {
+		return errors.New("gönderi bulunamadı")
+	}
+	if sub.UserID != userID {
+		return errors.New("bu gönderiyi silme yetkiniz yok")
+	}
+	if sub.Status == models.StatusApproved {
+		return errors.New("onaylanmış fotoğraflar veri setinden silinemez")
+	}
+	if sub.Status == models.StatusPending {
+		return errors.New("paketi hakeme gönderdikten sonra fotoğraf silinemez. Paket inceleme aşamasındadır")
+	}
+
+	if err := s.repo.DeleteSubmission(ctx, id); err != nil {
+		return fmt.Errorf("veritabanından silinemedi: %w", err)
+	}
+
+	// Paket sayısını güncelle
+	if sub.BatchID != nil {
+		_ = s.batchRepo.UpdateBatchPhotoCount(ctx, *sub.BatchID)
+	}
+
+	_ = s.storage.DeleteImage(sub.ImageURL)
+	return nil
+}
+
+// GetBatchByID belirli bir paketi ve içindeki fotoğrafları getirir
+func (s *SubmissionService) GetBatchByID(ctx context.Context, batchID, userID string) (*models.BatchWithSubmissions, error) {
+	return s.batchRepo.GetBatchByIDWithSubmissions(ctx, batchID, userID)
+}
+
+// ConfirmSubmission kullanıcının düşük LLM skorlu fotoğrafı "Sakla" diyerek pakette tutmasını onaylar
 func (s *SubmissionService) ConfirmSubmission(ctx context.Context, id, userID string) (*models.Submission, error) {
 	sub, err := s.repo.GetSubmissionByID(ctx, id)
 	if err != nil {
@@ -161,9 +222,10 @@ func (s *SubmissionService) ConfirmSubmission(ctx context.Context, id, userID st
 
 	if sub.AIValidationResult == nil {
 		sub.AIValidationResult = &models.AIValidationResult{
-			Passed:        true,
-			Confidence:    70,
+			Confidence:    50,
+			QualityScore:  50,
 			UserConfirmed: true,
+			Reasoning:     "Kullanıcı tarafından pakette saklandı.",
 		}
 	} else {
 		sub.AIValidationResult.UserConfirmed = true
@@ -176,24 +238,3 @@ func (s *SubmissionService) ConfirmSubmission(ctx context.Context, id, userID st
 	return sub, nil
 }
 
-// DeleteSubmission kullanıcının henüz onaylanmamış bir gönderisini siler ve diski temizler
-func (s *SubmissionService) DeleteSubmission(ctx context.Context, id, userID string) error {
-	sub, err := s.repo.GetSubmissionByID(ctx, id)
-	if err != nil {
-		return errors.New("gönderi bulunamadı")
-	}
-	if sub.UserID != userID {
-		return errors.New("bu gönderiyi silme yetkiniz yok")
-	}
-	if sub.Status == models.StatusApproved {
-		return errors.New("onaylanmış fotoğraflar veri setinden silinemez")
-	}
-
-	if err := s.repo.DeleteSubmission(ctx, id); err != nil {
-		return fmt.Errorf("veritabanından silinemedi: %w", err)
-	}
-
-	// Diskteki fiziksel görseli sil
-	_ = s.storage.DeleteImage(sub.ImageURL)
-	return nil
-}

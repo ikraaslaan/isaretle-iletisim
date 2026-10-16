@@ -105,9 +105,9 @@ func (s *AuthService) Login(ctx context.Context, req models.LoginRequest) (*mode
 		return nil, errors.New("e-posta veya şifre hatalı")
 	}
 
-	// Hesap aktiflik kontrolü
-	if !user.IsActive {
-		return nil, errors.New("kullanıcı hesabı askıya alınmış")
+	// Hesap aktiflik ve kara liste kontrolü
+	if !user.IsActive || user.BlacklistStatus == "banned" {
+		return nil, errors.New("kullanıcı hesabı askıya alınmış veya engellenmiştir")
 	}
 
 	// Şifre kontrolü
@@ -141,6 +141,9 @@ func (s *AuthService) GetMe(ctx context.Context, userID string) (*models.UserRes
 	}
 	if user == nil {
 		return nil, errors.New("kullanıcı bulunamadı")
+	}
+	if !user.IsActive || user.BlacklistStatus == "banned" {
+		return nil, errors.New("kullanıcı hesabı askıya alınmış veya engellenmiştir")
 	}
 
 	return &models.UserResponse{
