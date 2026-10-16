@@ -2,7 +2,7 @@ package models
 
 // AIValidationResult yerel LLM modelinin (Ollama) fotoğraf doğrulama çıktısıdır
 type AIValidationResult struct {
-	Passed          bool   `json:"passed"`                 // quality_score >= 80 && is_usable ise true
+	Passed          bool   `json:"passed"`                 // quality_score >= 70 ise true
 	Confidence      int    `json:"confidence"`             // 0 - 100 arası teknik kalite puanı (quality_score)
 	IsHandDetected  bool   `json:"is_hand_detected"`       // El tespit edildi mi
 	IsPlausibleSign bool   `json:"is_plausible_sign"`      // İşaret dili jesti olma potansiyeli var mı

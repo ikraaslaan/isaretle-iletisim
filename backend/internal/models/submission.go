@@ -6,6 +6,8 @@ import "time"
 type SubmissionStatus string
 
 const (
+	StatusDraft      SubmissionStatus = "draft"      // Pakette taslak - henüz hakeme gönderilmedi
+	StatusAIPending  SubmissionStatus = "ai_pending"  // AI analizi bekleniyor (draft içinde)
 	StatusPending    SubmissionStatus = "pending"    // Hakem incelemesi bekliyor
 	StatusApproved   SubmissionStatus = "approved"   // Hakem tarafından onaylandı
 	StatusRejected   SubmissionStatus = "rejected"   // Hakem tarafından reddedildi
@@ -13,10 +15,12 @@ const (
 	StatusIrrelevant SubmissionStatus = "irrelevant" // Alakasız görsel (-10 puan)
 )
 
+
 // Submission veritabanındaki fotoğraf yükleme kaydıdır
 type Submission struct {
 	ID                 string              `json:"id"`
 	UserID             string              `json:"user_id"`
+	BatchID            *string             `json:"batch_id,omitempty"`
 	SignLabel          string              `json:"sign_label"`
 	ImageURL           string              `json:"image_url"`
 	Status             SubmissionStatus    `json:"status"`
@@ -28,6 +32,7 @@ type Submission struct {
 	CreatedAt          time.Time           `json:"created_at"`
 	UpdatedAt          time.Time           `json:"updated_at"`
 }
+
 
 // UserStatsResponse kullanıcının yükleme istatistiklerini özetler
 type UserStatsResponse struct {
