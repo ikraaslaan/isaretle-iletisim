@@ -24,21 +24,23 @@ type AIQueueJob struct {
 
 // SubmissionService fotoğraf yükleme iş kurallarını ve arka plan yapay zeka kuyruğunu yönetir
 type SubmissionService struct {
-	repo      *repository.SubmissionRepository
-	batchRepo *repository.BatchRepository
-	storage   *storage.FileStorage
-	aiService *AIService
-	aiQueue   chan AIQueueJob
+	repo        *repository.SubmissionRepository
+	batchRepo   *repository.BatchRepository
+	storage     *storage.FileStorage
+	aiService   *AIService
+	dictService *DictionaryService
+	aiQueue     chan AIQueueJob
 }
 
 // NewSubmissionService yeni bir SubmissionService örneği oluşturur ve arka plan işçisini başlatır
-func NewSubmissionService(repo *repository.SubmissionRepository, batchRepo *repository.BatchRepository, storage *storage.FileStorage, aiService *AIService) *SubmissionService {
+func NewSubmissionService(repo *repository.SubmissionRepository, batchRepo *repository.BatchRepository, storage *storage.FileStorage, aiService *AIService, dictService *DictionaryService) *SubmissionService {
 	s := &SubmissionService{
-		repo:      repo,
-		batchRepo: batchRepo,
-		storage:   storage,
-		aiService: aiService,
-		aiQueue:   make(chan AIQueueJob, 100),
+		repo:        repo,
+		batchRepo:   batchRepo,
+		storage:     storage,
+		aiService:   aiService,
+		dictService: dictService,
+		aiQueue:     make(chan AIQueueJob, 100),
 	}
 
 	go s.startAIWorker()
@@ -90,9 +92,14 @@ const MaxPhotosPerBatch = 12
 
 // UploadPhoto kullanıcının fotoğrafını taslak pakete kaydeder - hakeme göndermez
 func (s *SubmissionService) UploadPhoto(ctx context.Context, userID, signLabel string, file multipart.File, header *multipart.FileHeader, _ *models.AIValidationResult) (*models.Submission, error) {
-	label := strings.ToUpper(strings.TrimSpace(signLabel))
-	if label == "" {
-		return nil, errors.New("lütfen yaptığınız işaretin etiketini (kelimesini) giriniz")
+	rawLabel := strings.TrimSpace(signLabel)
+	if rawLabel == "" {
+		return nil, errors.New("lütfen yaptığınız işaretin etiketini sözlük listesinden seçiniz")
+	}
+
+	label, valid := s.dictService.ValidateLabel(rawLabel)
+	if !valid {
+		return nil, errors.New("seçilen işaret etiketi sözlük listesinde bulunamadı. Lütfen listeden geçerli bir kelime seçiniz")
 	}
 
 	if file == nil || header == nil {
