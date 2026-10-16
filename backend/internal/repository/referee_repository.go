@@ -303,8 +303,9 @@ func (r *RefereeRepository) ReviewSubmission(ctx context.Context, submissionID, 
 		return nil, 0, fmt.Errorf("kullanıcı puanı güncellenemedi: %w", err)
 	}
 
-	// 5. Kredi puanı 0 altına düştüyse otomatik kara listeye al
-	if newReputation < 0 && currentBlacklistStatus == "none" {
+	// 5. Yalnızca 'irrelevant' (alakasız görsel) kararı sonucunda kredi puanı 0 altına düştüyse otomatik kara listeye al
+	// Normal 'rejected' (hakem reddi) kararları kara listeyi tetiklemez.
+	if decision == "irrelevant" && newReputation < 0 && currentBlacklistStatus == "none" {
 		reason := fmt.Sprintf("Düşük kredi notu (%.2f puan - 0 puanın altına düştü)", newReputation)
 		_, err = tx.Exec(ctx, `
 			UPDATE users
@@ -449,11 +450,13 @@ func (r *RefereeRepository) GetBlacklistedUsers(ctx context.Context, currentRefe
 		item.TotalRefereesCount = totalReferees
 		item.CurrentUserVote = myVote
 
-		// Kullanıcının örnek fotoğraflarını çek (en son 6 adet)
+		// Yalnızca 'irrelevant' (alakasız / spam) olarak işaretlenmiş fotoğrafları kara listede göster.
+		// Normal 'rejected' (hakem reddi) veya 'approved' fotoğraflar kara listeye düşmez.
 		subRows, err := r.pool.Query(ctx, `
 			SELECT id, user_id, COALESCE(sign_label, ''), image_url, status::text, rejection_reason, created_at, COALESCE(updated_at, created_at)
 			FROM submissions
 			WHERE user_id = $1
+			  AND status = 'irrelevant'
 			ORDER BY created_at DESC
 			LIMIT 6;
 		`, item.UserID)

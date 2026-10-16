@@ -53,6 +53,16 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	UPDATE users SET reputation_score = 50.00 WHERE reputation_score IS NULL;
 	UPDATE users SET blacklist_status = 'none' WHERE blacklist_status IS NULL;
 
+	-- Yalnızca normal hakem reddi ('rejected') almış ve kredi puanı 0'ın altında olmayan kullanıcıları kara listeden çıkar
+	UPDATE users
+	SET blacklist_status = 'none', blacklisted_reason = NULL
+	WHERE blacklist_status = 'in_review'
+	  AND COALESCE(reputation_score, 50.00) >= 0
+	  AND NOT EXISTS (
+	      SELECT 1 FROM submissions s
+	      WHERE s.user_id = users.id AND s.status = 'irrelevant'
+	  );
+
 	ALTER TABLE submissions ALTER COLUMN status TYPE VARCHAR(50);
 	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS sign_label VARCHAR(150);
 	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS rejection_reason TEXT;
@@ -82,6 +92,10 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		UNIQUE(user_id, referee_id)
 	);
+
+	-- Kara listede olmayan ('none') kullanıcıların eski oylarını temizle
+	DELETE FROM blacklist_votes
+	WHERE user_id IN (SELECT id FROM users WHERE COALESCE(blacklist_status, 'none') = 'none');
 
 	-- Gönderi Paketleri Tablosu
 	CREATE TABLE IF NOT EXISTS submission_batches (
