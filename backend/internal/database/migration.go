@@ -39,6 +39,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		image_url TEXT NOT NULL,
 		status VARCHAR(50) NOT NULL DEFAULT 'pending',
 		rejection_reason TEXT,
+		ai_validation_result JSONB,
 		created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);
@@ -55,11 +56,22 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	ALTER TABLE submissions ALTER COLUMN status TYPE VARCHAR(50);
 	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS sign_label VARCHAR(150);
 	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS rejection_reason TEXT;
+	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS ai_validation_result JSONB;
 	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP;
 	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS referee_id UUID REFERENCES users(id) ON DELETE SET NULL;
 	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS referee_decision VARCHAR(50);
 	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS referee_note TEXT;
-	ALTER TABLE submissions ALTER COLUMN sign_id DROP NOT NULL;
+
+	DO $$
+	BEGIN
+		IF EXISTS (
+			SELECT 1 FROM information_schema.columns
+			WHERE table_name = 'submissions' AND column_name = 'sign_id'
+		) THEN
+			ALTER TABLE submissions ALTER COLUMN sign_id DROP NOT NULL;
+		END IF;
+	END
+	$$;
 
 	CREATE TABLE IF NOT EXISTS blacklist_votes (
 		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -71,10 +83,27 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		UNIQUE(user_id, referee_id)
 	);
 
+	-- Gönderi Paketleri Tablosu
+	CREATE TABLE IF NOT EXISTS submission_batches (
+		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+		user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		batch_number INT NOT NULL DEFAULT 1,
+		status VARCHAR(50) NOT NULL DEFAULT 'draft',
+		photo_count INT NOT NULL DEFAULT 0,
+		max_photos INT NOT NULL DEFAULT 12,
+		created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		submitted_at TIMESTAMPTZ,
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+
+	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS batch_id UUID REFERENCES submission_batches(id) ON DELETE CASCADE;
+
 	CREATE INDEX IF NOT EXISTS idx_users_assigned_referee ON users(assigned_referee_id);
 	CREATE INDEX IF NOT EXISTS idx_submissions_user_id ON submissions(user_id);
 	CREATE INDEX IF NOT EXISTS idx_submissions_status ON submissions(status);
 	CREATE INDEX IF NOT EXISTS idx_submissions_referee ON submissions(referee_id);
+	CREATE INDEX IF NOT EXISTS idx_submissions_batch_id ON submissions(batch_id);
+	CREATE INDEX IF NOT EXISTS idx_submission_batches_user ON submission_batches(user_id);
 	CREATE INDEX IF NOT EXISTS idx_blacklist_votes_user ON blacklist_votes(user_id);
 	`
 
