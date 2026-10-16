@@ -470,10 +470,10 @@
                 </div>
               </div>
 
-              <!-- Örnek Fotoğraflar -->
+              <!-- Yalnızca Alakasız / Kural İhlali Fotoğrafları -->
               {#if bl.submissions && bl.submissions.length > 0}
                 <div class="bl-photos-preview">
-                  <span class="preview-title">Son Yüklenen Görsel Kayıtları:</span>
+                  <span class="preview-title">Alakasız / Kural İhlali Görsel Kayıtları:</span>
                   <div class="preview-thumbs">
                     {#each bl.submissions as s}
                       <button

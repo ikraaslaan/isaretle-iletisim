@@ -395,6 +395,8 @@
                       <span class="status-pill approved">HAKEM ONAYLADI</span>
                     {:else if sub.status === 'rejected'}
                       <span class="status-pill rejected">HAKEM REDDETTİ</span>
+                    {:else if sub.status === 'irrelevant'}
+                      <span class="status-pill rejected">ALAKASIZ GÖRSEL (-10 PUAN)</span>
                     {:else if sub.status === 'feedback'}
                       <span class="status-pill warning">DÜZELTME İSTENDİ</span>
                     {:else if sub.status === 'pending'}
