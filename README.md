@@ -1,34 +1,40 @@
-# İşaretle İletişim — V0.1 Mock Prototip
+# İşaretle İletişim — Türk İşaret Dili Veri ve Doğrulama Portalı
 
-Bu sürümde gerçek TİD modeli ve local LLM henüz bağlı değildir.
+Kitle kaynaklı (crowdsourced) Türk İşaret Dili (TİD) görsel veri toplama, yerel yapay zeka (Vision LLM - Ollama) ön kalite denetimi ve hakem heyeti doğrulama sistemi.
 
-Amaç, daha veri/model entegrasyonuna geçmeden şu zinciri çalıştırmaktır:
+## Mimari ve Teknoloji Yığını
 
-**React → Go API → mock işaret tahmini → gloss dizisi → mock Türkçe çeviri → seslendirme**
+- **Backend:** Go (`1.27+`), `net/http`, `pgx/v5` (`pgxpool`), JWT (`HS256`), `bcrypt`
+- **Veritabanı:** PostgreSQL / Supabase (Otomatik şema göçü ve yönetici tohumlama)
+- **Yapay Zeka (Ön Kontrol):** Yerel Ollama API (`/api/generate` - varsayılan model: `gemma4:12b`)
+- **Frontend:** Svelte 5 + Vite 8
 
-## Gereksinimler
+## Temel Özellikler ve İş Kuralları
 
-- Go 1.22+ (Yüklü: Go 1.27.1)
-- Node.js: güncel Vite için **20.19+ veya 22.12+**
+1. **Rol Tabanlı Erişim Kontrolü (RBAC):**
+   - **Katılımcı (`contributor`):** Kamera (5 sn sayaçlı veya anlık) ya da dosya üzerinden işaret fotoğrafı yükler, el odak alanını kırpar (`512x512`) ve paket yönetir.
+   - **Hakem (`referee`):** Katılımcı paketlerini zimmetine alır (`claim`), fotoğrafları onaylar (`+0.25` puan), reddeder (`0` puan) veya alakasız (`-10.00` puan) olarak işaretler; kara liste oylamalarına katılır.
+   - **Sistem Yöneticisi (`admin`):** Yeni hakem hesapları tanımlar ve tüm hakem yetkilerine sahiptir.
+2. **12 Fotoğraflık Paket (Batch) ve Kota Sistemi:**
+   - Her paket azami **12 fotoğraf** alır. Mevcut paket kotası dolmadan ve hakem tarafından tamamı incelenmeden yeni paket açılmaz.
+3. **Asenkron Yapay Zeka Ön Denetimi:**
+   - Yüklenen her fotoğraf arka plan işçisi (`startAIWorker`) tarafından yerel Ollama modeline gönderilir ve teknik kalite skoru (`0-100`) hesaplanır (`>= 70` onaylı).
+4. **Kredi Puanı ve Kara Liste Konsensüsü:**
+   - Katılımcılar `50.00` kredi puanı ile başlar. Puanı `0` altına düşen veya hakem tarafından doğrudan spama sevk edilen kullanıcılar kurul oylamasına (`in_review`) alınır. Aktif hakemlerin salt çoğunluğu (`> %50`) ile ihraç (`banned`) veya af (`forgive` -> `50.00` puan) kararı uygulanır.
 
-## 1) Backend'i çalıştır
+## Kurulum ve Çalıştırma
 
-Windows PowerShell:
+### 1) Backend'i Çalıştır
 
 ```powershell
 cd backend
 go run .
 ```
 
-Backend:
-- API: http://127.0.0.1:8000
+- API Adresi: `http://localhost:8000`
+- Sağlık Kontrolü: `http://localhost:8000/api/health`
 
-Kontrol:
-- http://127.0.0.1:8000/api/health
-
-## 2) Frontend'i çalıştır
-
-Yeni bir terminal:
+### 2) Frontend'i Çalıştır
 
 ```powershell
 cd frontend
@@ -36,43 +42,4 @@ npm install
 npm run dev
 ```
 
-Frontend:
-- http://localhost:5173
-
-## İlk test
-
-Uygulamada:
-
-1. `Kamerayı Aç` ile yalnızca kamera önizlemesini kontrol et.
-2. Mock işaretlerden `BEN`, `BUGÜN`, `İYİ` işaretlerini sırayla ekle.
-3. Gloss dizisi `BEN / BUGÜN / İYİ` olmalı.
-4. `Türkçeye Çevir` butonuna bas.
-5. Sonuç `Bugün iyiyim.` olmalı.
-6. `Seslendir` butonuyla tarayıcının Türkçe TTS özelliğini test et.
-
-## Sonraki aşamalar
-
-1. MockTranslatorService → local LLM (Ollama/llama.cpp)
-2. MockSignRecognitionService → pretrained TİD/AUTSL modeli
-3. Temporal stabilizer / tekrar filtreleme
-4. Gerçek zamanlı video inference
-5. Feedback ve ölçümleme
-
-
-## Mock liste boş görünüyorsa
-
-Mock işaret listesi normalde backend'deki `/api/signs` endpointinden gelir.
-V0.1.1 ile backend kapalı olsa bile örnek işaretler açılır listede görünür.
-
-Ancak `İşareti Algıla` butonunun çalışması için backend yine açık olmalıdır:
-
-```powershell
-cd backend
-go run .
-```
-
-Sonra tarayıcıda şunu kontrol et:
-
-http://127.0.0.1:8000/api/signs
-
-JSON olarak işaret listesini görüyorsan backend hazırdır.
+- Uygulama Adresi: `http://localhost:5173`
