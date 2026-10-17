@@ -27,7 +27,7 @@ func NewSubmissionHandler(service *services.SubmissionService, aiService *servic
 	}
 }
 
-// SearchDictionary sözlük listesindeki işaret etiketlerini filtreler (GET /api/dictionary)
+// SearchDictionary sözlük listesindeki işaret etiketlerini filtreler ve acil/pasif kelime bilgilerini döner (GET /api/dictionary)
 func (h *SubmissionHandler) SearchDictionary(w http.ResponseWriter, r *http.Request) {
 	if h.dictService == nil {
 		writeError(w, http.StatusServiceUnavailable, "Sözlük servisi kullanılamıyor.")
@@ -44,7 +44,15 @@ func (h *SubmissionHandler) SearchDictionary(w http.ResponseWriter, r *http.Requ
 	}
 
 	res := h.dictService.Search(query, letter, limit)
-	writeJSON(w, http.StatusOK, res)
+	urgentWords, disabledWords, defaultQuota, _ := h.service.GetDictionaryMetaForContributor(r.Context())
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"items":          res.Items,
+		"total":          res.Total,
+		"urgent_words":   urgentWords,
+		"disabled_words": disabledWords,
+		"default_quota":  defaultQuota,
+	})
 }
 
 // AICheck fotoğrafı yapay zekaya (Ollama) analiz ettirir (POST /api/submissions/ai-check)
@@ -98,6 +106,7 @@ func (h *SubmissionHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	signLabel := r.FormValue("sign_label")
+	dominantHand := r.FormValue("dominant_hand")
 
 	file, header, err := r.FormFile("image")
 	if err != nil {
@@ -115,7 +124,7 @@ func (h *SubmissionHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	sub, err := h.service.UploadPhoto(r.Context(), claims.UserID, signLabel, file, header, aiResult)
+	sub, err := h.service.UploadPhoto(r.Context(), claims.UserID, signLabel, dominantHand, file, header, aiResult)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
