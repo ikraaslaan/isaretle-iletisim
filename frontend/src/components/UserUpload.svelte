@@ -15,6 +15,7 @@
   }
 
   let signLabel = '';
+  let dominantHand = 'right'; // 'right', 'left', 'both'
   let captureMode = 'camera'; // 'camera' veya 'file'
 
   // Sözlük (temiz_sozluk.json) Seçici State'leri
@@ -25,6 +26,8 @@
   let dictItems = [];
   let dictTotal = 0;
   let dictLoading = false;
+  let urgentWords = [];
+  let disabledWordsSet = new Set();
   let localDictCache = null; // Tarayıcı içi hızlı yedek önbellek
   let searchDebounceTimer = null;
 
@@ -126,20 +129,25 @@
     return { items: combined, total };
   }
 
+  function isWordDisabled(word) {
+    if (!word) return false;
+    return disabledWordsSet.has(word.trim().toLocaleUpperCase('tr-TR'));
+  }
+
   async function loadDictionaryItems(query = dictQuery, letter = activeLetter) {
     dictLoading = true;
     try {
-      if (localDictCache) {
-        const res = searchInLocalDict(localDictCache, query, letter, 100);
-        dictItems = res.items;
-        dictTotal = res.total;
-        return;
-      }
       try {
         const apiRes = await searchDictionary(query, letter === 'TÜMÜ' ? '' : letter, 100);
         if (apiRes && Array.isArray(apiRes.items)) {
           dictItems = apiRes.items;
           dictTotal = apiRes.total || apiRes.items.length;
+          if (Array.isArray(apiRes.urgent_words)) {
+            urgentWords = apiRes.urgent_words;
+          }
+          if (Array.isArray(apiRes.disabled_words)) {
+            disabledWordsSet = new Set(apiRes.disabled_words.map((w) => String(w).trim().toLocaleUpperCase('tr-TR')));
+          }
           return;
         }
       } catch (_) {
@@ -170,6 +178,7 @@
   }
 
   function selectDictionaryWord(word) {
+    if (isWordDisabled(word)) return;
     signLabel = word;
     dictOpen = false;
     errorMessage = '';
@@ -649,12 +658,13 @@
       const currentLabel = signLabel.trim();
 
       // Taslak pakete kaydet, AI analizi arka planda çalışır
-      await uploadSubmission(currentLabel, croppedFile, null);
+      await uploadSubmission(currentLabel, croppedFile, null, dominantHand);
       successMessage = `"${currentLabel}" görseli aktif pakete eklendi. Yapay zeka ön kontrolü başlatıldı.`;
       signLabel = '';
       dictQuery = '';
       dictOpen = false;
       resetCapture();
+      loadDictionaryItems('', activeLetter);
       dispatch('uploaded');
     } catch (err) {
       errorMessage = err.message || 'Fotoğraf yüklenirken bir hata oluştu.';
@@ -909,7 +919,7 @@
         {/if}
       </div>
 
-      <!-- 2. Adım: Sözlükten İşaret Etiketi Seçimi -->
+      <!-- 2. Adım: Sözlükten İşaret Etiketi Seçimi & Dominant El -->
       <div class="form-group dict-section {previewUrl && !signLabel ? 'highlight-step' : ''}">
         <div class="dict-label-row">
           <label for="dict-search-input">
@@ -919,6 +929,26 @@
             <span class="step-badge">Fotoğraf çekildi — Lütfen aşağıdan işaret etiketini seçiniz</span>
           {/if}
         </div>
+
+        <!-- Acil Veri Bekleyen Etiketler (Yönetici Öncelikli Görevleri) -->
+        {#if urgentWords && urgentWords.length > 0 && !signLabel}
+          <div class="urgent-tasks-banner">
+            <span class="urgent-title">🔥 ACİL VERİ BEKLEYEN ETİKETLER (HIZLI SEÇİM):</span>
+            <div class="urgent-chips">
+              {#each urgentWords as uw}
+                <button
+                  type="button"
+                  class="urgent-chip"
+                  disabled={isWordDisabled(uw.sign_label)}
+                  on:click={() => selectDictionaryWord(uw.sign_label)}
+                >
+                  <b>{uw.sign_label}</b>
+                  <small>({uw.approved_count}/{uw.target_quota})</small>
+                </button>
+              {/each}
+            </div>
+          </div>
+        {/if}
 
         {#if signLabel && !dictOpen}
           <!-- Seçilmiş Etiket Gösterimi -->
@@ -1017,7 +1047,7 @@
                   {#if dictLoading}
                     Sözlük taranıyor...
                   {:else}
-                    Toplam <strong>{dictTotal.toLocaleString('tr-TR')}</strong> eşleşen kayıttan ilk <strong>{dictItems.length}</strong> tanesi listeleniyor (Seçmek için kelimeye tıklayınız)
+                    Toplam <strong>{dictTotal.toLocaleString('tr-TR')}</strong> eşleşen kayıttan ilk <strong>{dictItems.length}</strong> tanesi listeleniyor (Kotası dolan veya pasif kelimeler seçilemez)
                   {/if}
                 </span>
               </div>
@@ -1031,12 +1061,18 @@
               {:else}
                 <div class="dict-options-grid">
                   {#each dictItems as item}
+                    {@const wordLocked = isWordDisabled(item)}
                     <button
                       type="button"
-                      class="dict-option-btn {signLabel === item ? 'selected' : ''}"
+                      class="dict-option-btn {signLabel === item ? 'selected' : ''} {wordLocked ? 'locked' : ''}"
+                      disabled={wordLocked}
+                      title={wordLocked ? 'Bu kelimenin kotası dolmuş veya yönetici tarafından pasife alınmıştır' : item}
                       on:click={() => selectDictionaryWord(item)}
                     >
-                      {item}
+                      <span>{item}</span>
+                      {#if wordLocked}
+                        <small class="locked-tag">PASİF/DOLU</small>
+                      {/if}
                     </button>
                   {/each}
                 </div>
@@ -1044,6 +1080,34 @@
             </div>
           {/if}
         {/if}
+
+        <!-- Dominant El Seçimi -->
+        <div class="hand-selector-row">
+          <span class="hand-lbl">KULLANILAN (DOMİNANT) EL:</span>
+          <div class="hand-btns">
+            <button
+              type="button"
+              class="hand-btn {dominantHand === 'right' ? 'active' : ''}"
+              on:click={() => (dominantHand = 'right')}
+            >
+              ✋ Sağ El
+            </button>
+            <button
+              type="button"
+              class="hand-btn {dominantHand === 'left' ? 'active' : ''}"
+              on:click={() => (dominantHand = 'left')}
+            >
+              🤚 Sol El
+            </button>
+            <button
+              type="button"
+              class="hand-btn {dominantHand === 'both' ? 'active' : ''}"
+              on:click={() => (dominantHand = 'both')}
+            >
+              👐 Çift El
+            </button>
+          </div>
+        </div>
       </div>
 
       <div class="submit-action">
@@ -1955,5 +2019,112 @@
     background: #166534;
     color: #ffffff;
     border-color: #166534;
+  }
+
+  .dict-option-btn.locked {
+    background: #f1f5f9;
+    color: #94a3b8;
+    border-color: #e2e8f0;
+    cursor: not-allowed;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .dict-option-btn.locked:hover {
+    background: #f1f5f9;
+    color: #94a3b8;
+    border-color: #e2e8f0;
+  }
+
+  .locked-tag {
+    font-size: 9px;
+    font-weight: 700;
+    background: #e2e8f0;
+    color: #64748b;
+    padding: 1px 4px;
+    border-radius: 2px;
+  }
+
+  .urgent-tasks-banner {
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    border-radius: 4px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .urgent-title {
+    font-size: 11px;
+    font-weight: 800;
+    color: #9a3412;
+  }
+
+  .urgent-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .urgent-chip {
+    background: #ffffff;
+    border: 1px solid #fdba74;
+    color: #9a3412;
+    padding: 4px 10px;
+    border-radius: 3px;
+    font-size: 11.5px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .urgent-chip:hover {
+    background: #ea580c;
+    color: #ffffff;
+    border-color: #ea580c;
+  }
+
+  .hand-selector-row {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid #e2e8f0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .hand-lbl {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #334155;
+  }
+
+  .hand-btns {
+    display: flex;
+    gap: 6px;
+  }
+
+  .hand-btn {
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 700;
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
+    color: #334155;
+    border-radius: 3px;
+    cursor: pointer;
+  }
+
+  .hand-btn.active {
+    background: #0f172a;
+    color: #ffffff;
+    border-color: #0f172a;
   }
 </style>
