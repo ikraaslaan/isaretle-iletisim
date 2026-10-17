@@ -3,7 +3,7 @@
   import Login from './components/Login.svelte';
   import Register from './components/Register.svelte';
   import Profile from './components/Profile.svelte';
-  import AdminReferees from './components/AdminReferees.svelte';
+  import AdminDashboard from './components/AdminDashboard.svelte';
   import UserStats from './components/UserStats.svelte';
   import UserUpload from './components/UserUpload.svelte';
   import BatchPanel from './components/BatchPanel.svelte';
@@ -93,9 +93,8 @@
         <!-- Hakem Paneli -->
         <RefereeDashboard />
       {:else if $user.role === 'admin'}
-        <!-- Yönetim Paneli -->
-        <AdminReferees />
-        <RefereeDashboard />
+        <!-- 5 Sekmeli Merkezi Yönetim Paneli -->
+        <AdminDashboard />
       {/if}
 
       <!-- Profil ve Oturum Bilgileri -->
