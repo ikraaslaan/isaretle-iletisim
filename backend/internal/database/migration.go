@@ -49,6 +49,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	ALTER TABLE users ADD COLUMN IF NOT EXISTS blacklist_status VARCHAR(50) NOT NULL DEFAULT 'none';
 	ALTER TABLE users ADD COLUMN IF NOT EXISTS blacklisted_reason TEXT;
 	ALTER TABLE users ADD COLUMN IF NOT EXISTS assigned_referee_id UUID REFERENCES users(id) ON DELETE SET NULL;
+	ALTER TABLE users ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMPTZ;
 
 	UPDATE users SET reputation_score = 50.00 WHERE reputation_score IS NULL;
 	UPDATE users SET blacklist_status = 'none' WHERE blacklist_status IS NULL;
@@ -71,6 +72,9 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS referee_id UUID REFERENCES users(id) ON DELETE SET NULL;
 	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS referee_decision VARCHAR(50);
 	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS referee_note TEXT;
+	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS dominant_hand VARCHAR(20) NOT NULL DEFAULT 'right';
+	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS is_archived BOOLEAN NOT NULL DEFAULT FALSE;
+	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;
 
 	DO $$
 	BEGIN
@@ -112,9 +116,33 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 
 	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS batch_id UUID REFERENCES submission_batches(id) ON DELETE CASCADE;
 
+	-- Sistem Ayarları Tablosu (Dinamik Jüri Motoru & Varsayılan Kelime Kotası)
+	CREATE TABLE IF NOT EXISTS system_settings (
+		id INT PRIMARY KEY DEFAULT 1,
+		default_sign_quota INT NOT NULL DEFAULT 1000,
+		jury_size INT NOT NULL DEFAULT 3,
+		vote_threshold INT NOT NULL DEFAULT 2,
+		lock_timeout_hours INT NOT NULL DEFAULT 72,
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+
+	INSERT INTO system_settings (id, default_sign_quota, jury_size, vote_threshold, lock_timeout_hours)
+	VALUES (1, 1000, 3, 2, 72)
+	ON CONFLICT (id) DO NOTHING;
+
+	-- Kelime Kota ve Görev Yönetimi Tablosu
+	CREATE TABLE IF NOT EXISTS sign_settings (
+		sign_label VARCHAR(150) PRIMARY KEY,
+		target_quota INT NOT NULL DEFAULT 1000,
+		is_disabled BOOLEAN NOT NULL DEFAULT FALSE,
+		is_urgent BOOLEAN NOT NULL DEFAULT FALSE,
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+
 	CREATE INDEX IF NOT EXISTS idx_users_assigned_referee ON users(assigned_referee_id);
 	CREATE INDEX IF NOT EXISTS idx_submissions_user_id ON submissions(user_id);
 	CREATE INDEX IF NOT EXISTS idx_submissions_status ON submissions(status);
+	CREATE INDEX IF NOT EXISTS idx_submissions_sign_label ON submissions(sign_label);
 	CREATE INDEX IF NOT EXISTS idx_submissions_referee ON submissions(referee_id);
 	CREATE INDEX IF NOT EXISTS idx_submissions_batch_id ON submissions(batch_id);
 	CREATE INDEX IF NOT EXISTS idx_submission_batches_user ON submission_batches(user_id);
