@@ -60,9 +60,6 @@ func main() {
 	authService := services.NewAuthService(userRepo, cfg.JWTSecret)
 	authHandler := api.NewAuthHandler(authService)
 
-	adminService := services.NewAdminService(userRepo)
-	adminHandler := api.NewAdminHandler(adminService)
-
 	submissionRepo := repository.NewSubmissionRepository(dbPool)
 	batchRepo := repository.NewBatchRepository(dbPool)
 	aiService := services.NewAIService(cfg.OllamaBaseURL, cfg.OllamaModel)
@@ -71,6 +68,10 @@ func main() {
 		log.Fatalf("❌ Sözlük dosyası yüklenemedi: %v", err)
 	}
 	log.Println("✅ İşaret dili sözlüğü (temiz_sozluk.json) belleğe yüklendi.")
+
+	adminRepo := repository.NewAdminRepository(dbPool)
+	adminService := services.NewAdminService(userRepo, adminRepo, dictService)
+	adminHandler := api.NewAdminHandler(adminService)
 
 	submissionService := services.NewSubmissionService(submissionRepo, batchRepo, fileStorage, aiService, dictService)
 	submissionHandler := api.NewSubmissionHandler(submissionService, aiService, dictService)
@@ -117,11 +118,45 @@ func main() {
 		return api.AuthMiddleware(cfg.JWTSecret, api.RequireRole(models.RoleAdmin, handler))
 	}
 
+	// 1. Sekme: Genel Bakış
+	mux.HandleFunc("GET /api/admin/overview", adminOnly(adminHandler.GetOverview))
+	mux.HandleFunc("GET /admin/overview", adminOnly(adminHandler.GetOverview))
+
+	// 2. Sekme: Kelime & Görev Yönetimi
+	mux.HandleFunc("GET /api/admin/words", adminOnly(adminHandler.GetWords))
+	mux.HandleFunc("GET /admin/words", adminOnly(adminHandler.GetWords))
+	mux.HandleFunc("PUT /api/admin/words", adminOnly(adminHandler.UpdateWordSetting))
+	mux.HandleFunc("PUT /admin/words", adminOnly(adminHandler.UpdateWordSetting))
+
+	// 3. Sekme: Hakem Yönetimi & Kilit Çözme (Force Unlock)
 	mux.HandleFunc("POST /api/admin/referees", adminOnly(adminHandler.CreateReferee))
 	mux.HandleFunc("POST /admin/referees", adminOnly(adminHandler.CreateReferee))
-
 	mux.HandleFunc("GET /api/admin/referees", adminOnly(adminHandler.ListReferees))
 	mux.HandleFunc("GET /admin/referees", adminOnly(adminHandler.ListReferees))
+	mux.HandleFunc("PATCH /api/admin/referees/{id}/status", adminOnly(adminHandler.UpdateRefereeStatus))
+	mux.HandleFunc("PATCH /admin/referees/{id}/status", adminOnly(adminHandler.UpdateRefereeStatus))
+	mux.HandleFunc("POST /api/admin/batches/{userId}/unlock", adminOnly(adminHandler.ForceUnlockBatch))
+	mux.HandleFunc("POST /admin/batches/{userId}/unlock", adminOnly(adminHandler.ForceUnlockBatch))
+	mux.HandleFunc("POST /api/admin/batches/unlock-overdue", adminOnly(adminHandler.ForceUnlockOverdueBatches))
+	mux.HandleFunc("POST /admin/batches/unlock-overdue", adminOnly(adminHandler.ForceUnlockOverdueBatches))
+
+	// 4. Sekme: Kullanıcılar, Moderasyon & Dinamik Jüri Motoru
+	mux.HandleFunc("GET /api/admin/users", adminOnly(adminHandler.GetUsersForModeration))
+	mux.HandleFunc("GET /admin/users", adminOnly(adminHandler.GetUsersForModeration))
+	mux.HandleFunc("POST /api/admin/users/{id}/moderate", adminOnly(adminHandler.ModerateUser))
+	mux.HandleFunc("POST /admin/users/{id}/moderate", adminOnly(adminHandler.ModerateUser))
+	mux.HandleFunc("PUT /api/admin/settings", adminOnly(adminHandler.UpdateSystemSettings))
+	mux.HandleFunc("PUT /admin/settings", adminOnly(adminHandler.UpdateSystemSettings))
+
+	// 5. Sekme: Veri Havuzu, Kalıcı Arşiv Paketleri & Dışa Aktarma (CSV / ZIP)
+	mux.HandleFunc("GET /api/admin/datapool", adminOnly(adminHandler.GetDataPool))
+	mux.HandleFunc("GET /admin/datapool", adminOnly(adminHandler.GetDataPool))
+	mux.HandleFunc("POST /api/admin/datapool/archive", adminOnly(adminHandler.ArchiveSignPackage))
+	mux.HandleFunc("POST /admin/datapool/archive", adminOnly(adminHandler.ArchiveSignPackage))
+	mux.HandleFunc("POST /api/admin/submissions/{id}/review", adminOnly(adminHandler.AdminReviewSubmission))
+	mux.HandleFunc("POST /admin/submissions/{id}/review", adminOnly(adminHandler.AdminReviewSubmission))
+	mux.HandleFunc("GET /api/admin/export", adminOnly(adminHandler.ExportDataset))
+	mux.HandleFunc("GET /admin/export", adminOnly(adminHandler.ExportDataset))
 
 	// Hakem ve Yöneticiye Özel Endpoint'ler (Hakem veya Admin erişebilir)
 	refereeOrAdmin := func(handler http.HandlerFunc) http.HandlerFunc {
@@ -202,11 +237,11 @@ func main() {
 		if origin != "" {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, Origin, X-Requested-With")
 		} else {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, Origin, X-Requested-With")
 		}
 
