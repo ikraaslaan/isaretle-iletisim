@@ -25,6 +25,17 @@ func NewRefereeRepository(pool *pgxpool.Pool) *RefereeRepository {
 
 // GetPendingContributorBatches incelenmeyi bekleyen fotoğrafı olan kullanıcıları listeler
 func (r *RefereeRepository) GetPendingContributorBatches(ctx context.Context, currentRefereeID string) ([]models.ContributorBatchResponse, error) {
+	// Zaman aşımına uğramış (varsayılan 72 saati geçmiş) zimmet kilitlerini otomatik çöz
+	_, _ = r.pool.Exec(ctx, `
+		UPDATE users
+		SET assigned_referee_id = NULL, claimed_at = NULL, updated_at = NOW()
+		WHERE assigned_referee_id IS NOT NULL
+		  AND COALESCE(claimed_at, updated_at) < NOW() - (
+		      SELECT COALESCE(lock_timeout_hours, 72) * INTERVAL '1 hour'
+		      FROM system_settings WHERE id = 1
+		  );
+	`)
+
 	query := `
 	SELECT 
 		u.id AS user_id,
@@ -87,7 +98,9 @@ func (r *RefereeRepository) GetPendingContributorBatches(ctx context.Context, cu
 func (r *RefereeRepository) ClaimContributorBatch(ctx context.Context, contributorID, refereeID string) error {
 	query := `
 	UPDATE users
-	SET assigned_referee_id = $2, updated_at = NOW()
+	SET assigned_referee_id = $2,
+	    claimed_at = COALESCE(claimed_at, NOW()),
+	    updated_at = NOW()
 	WHERE id = $1
 	  AND (assigned_referee_id IS NULL OR assigned_referee_id = $2);
 	`
@@ -105,7 +118,7 @@ func (r *RefereeRepository) ClaimContributorBatch(ctx context.Context, contribut
 func (r *RefereeRepository) ReleaseContributorBatch(ctx context.Context, contributorID, refereeID string) error {
 	query := `
 	UPDATE users
-	SET assigned_referee_id = NULL, updated_at = NOW()
+	SET assigned_referee_id = NULL, claimed_at = NULL, updated_at = NOW()
 	WHERE id = $1 AND assigned_referee_id = $2;
 	`
 	_, err := r.pool.Exec(ctx, query, contributorID, refereeID)
@@ -333,7 +346,7 @@ func (r *RefereeRepository) ReviewSubmission(ctx context.Context, submissionID, 
 
 	// Eğer tüm fotoğraflar incelendiyse kullanıcının kilidini kaldır
 	if remainingPending == 0 {
-		_, _ = tx.Exec(ctx, `UPDATE users SET assigned_referee_id = NULL WHERE id = $1;`, currentUserID)
+		_, _ = tx.Exec(ctx, `UPDATE users SET assigned_referee_id = NULL, claimed_at = NULL WHERE id = $1;`, currentUserID)
 	}
 
 	// Kotası dolmuş ve içindeki tüm fotoğrafları hakem tarafından değerlendirilmiş paketleri 'completed' yap
@@ -399,11 +412,11 @@ func (r *RefereeRepository) FlagUserAsSpam(ctx context.Context, contributorID, r
 
 // GetBlacklistedUsers oylaması devam eden kara liste kullanıcılarını listeler
 func (r *RefereeRepository) GetBlacklistedUsers(ctx context.Context, currentRefereeID string) ([]models.BlacklistUserResponse, error) {
-	// Toplam aktif hakem sayısını bul
-	var totalReferees int
-	err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE role = 'referee' AND is_active = true;`).Scan(&totalReferees)
-	if err != nil || totalReferees == 0 {
-		totalReferees = 1
+	// Dinamik jüri boyutunu sistem ayarlarından al
+	var jurySize int = 3
+	_ = r.pool.QueryRow(ctx, `SELECT COALESCE(jury_size, 3) FROM system_settings WHERE id = 1;`).Scan(&jurySize)
+	if jurySize <= 0 {
+		jurySize = 3
 	}
 
 	query := `
@@ -447,11 +460,10 @@ func (r *RefereeRepository) GetBlacklistedUsers(ctx context.Context, currentRefe
 		); err != nil {
 			return nil, fmt.Errorf("satır okunamadı: %w", err)
 		}
-		item.TotalRefereesCount = totalReferees
+		item.TotalRefereesCount = jurySize
 		item.CurrentUserVote = myVote
 
 		// Yalnızca 'irrelevant' (alakasız / spam) olarak işaretlenmiş fotoğrafları kara listede göster.
-		// Normal 'rejected' (hakem reddi) veya 'approved' fotoğraflar kara listeye düşmez.
 		subRows, err := r.pool.Query(ctx, `
 			SELECT id, user_id, COALESCE(sign_label, ''), image_url, status::text, rejection_reason, created_at, COALESCE(updated_at, created_at)
 			FROM submissions
@@ -507,12 +519,23 @@ func (r *RefereeRepository) VoteBlacklist(ctx context.Context, contributorID, re
 	return tx.Commit(ctx)
 }
 
-// checkBlacklistConsensus oy oranını kontrol eder ve çoğunluk sağlandıysa kullanıcıyı banlar veya affeder
+// checkBlacklistConsensus dinamik Jüri Motoru oy eşiğini (vote_threshold) kontrol eder;
+// çoğunluk (eşik) sağlandığı anda erken kapanma (early exit) ile kullanıcıyı banlar veya affeder
 func (r *RefereeRepository) checkBlacklistConsensus(ctx context.Context, tx pgx.Tx, contributorID string) error {
+	var voteThreshold int = 2
+	_ = tx.QueryRow(ctx, `SELECT COALESCE(vote_threshold, 2) FROM system_settings WHERE id = 1;`).Scan(&voteThreshold)
+	if voteThreshold < 1 {
+		voteThreshold = 1
+	}
+
 	var totalReferees int
 	err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE role = 'referee' AND is_active = true;`).Scan(&totalReferees)
 	if err != nil || totalReferees == 0 {
 		totalReferees = 1
+	}
+	// Eğer aktif hakem sayısı belirlenen eşikten azsa, mevcut hakem sayısına göre erken kapanma sağla
+	if totalReferees < voteThreshold {
+		voteThreshold = totalReferees
 	}
 
 	var banVotes, forgiveVotes int
@@ -527,27 +550,22 @@ func (r *RefereeRepository) checkBlacklistConsensus(ctx context.Context, tx pgx.
 		return fmt.Errorf("oylar sayılamadı: %w", err)
 	}
 
-	// Çoğunluk kuralı: Hakem sayısının %50'sinden fazlası ban veya af isterse
-	threshold := totalReferees / 2
-	if totalReferees == 1 {
-		threshold = 0
-	}
-
-	if banVotes > threshold {
-		// Sistemden at (Banla)
+	if banVotes >= voteThreshold {
+		// Erken kapanma: Sistemden at (Banla)
 		_, err = tx.Exec(ctx, `
 			UPDATE users
 			SET blacklist_status = 'banned',
 			    is_active = false,
 			    assigned_referee_id = NULL,
+			    claimed_at = NULL,
 			    updated_at = NOW()
 			WHERE id = $1;
 		`, contributorID)
 		if err != nil {
 			return fmt.Errorf("kullanıcı banlanamadı: %w", err)
 		}
-	} else if forgiveVotes > threshold {
-		// Affet: Puanı tekrar 50.00'ye getir, kara listeyi temizle
+	} else if forgiveVotes >= voteThreshold {
+		// Erken kapanma: Affet, puanı tekrar 50.00'ye getir ve kara listeyi temizle
 		_, err = tx.Exec(ctx, `
 			UPDATE users
 			SET blacklist_status = 'none',
@@ -559,7 +577,6 @@ func (r *RefereeRepository) checkBlacklistConsensus(ctx context.Context, tx pgx.
 		if err != nil {
 			return fmt.Errorf("kullanıcı affedilemedi: %w", err)
 		}
-		// Oyları temizle
 		_, _ = tx.Exec(ctx, `DELETE FROM blacklist_votes WHERE user_id = $1;`, contributorID)
 	}
 
