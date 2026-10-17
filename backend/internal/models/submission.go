@@ -20,15 +20,20 @@ const (
 type Submission struct {
 	ID                 string              `json:"id"`
 	UserID             string              `json:"user_id"`
+	UserFullName       string              `json:"user_full_name,omitempty"`
 	BatchID            *string             `json:"batch_id,omitempty"`
 	SignLabel          string              `json:"sign_label"`
+	DominantHand       string              `json:"dominant_hand"`
 	ImageURL           string              `json:"image_url"`
 	Status             SubmissionStatus    `json:"status"`
 	AIValidationResult *AIValidationResult `json:"ai_validation_result,omitempty"`
 	RejectionReason    *string             `json:"rejection_reason,omitempty"`
 	RefereeID          *string             `json:"referee_id,omitempty"`
+	RefereeFullName    *string             `json:"referee_full_name,omitempty"`
 	RefereeDecision    *string             `json:"referee_decision,omitempty"`
 	RefereeNote        *string             `json:"referee_note,omitempty"`
+	IsArchived         bool                `json:"is_archived"`
+	ArchivedAt         *time.Time          `json:"archived_at,omitempty"`
 	CreatedAt          time.Time           `json:"created_at"`
 	UpdatedAt          time.Time           `json:"updated_at"`
 }
