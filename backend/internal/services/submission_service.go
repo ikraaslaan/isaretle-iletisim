@@ -91,7 +91,7 @@ func (s *SubmissionService) startAIWorker() {
 const MaxPhotosPerBatch = 12
 
 // UploadPhoto kullanıcının fotoğrafını taslak pakete kaydeder - hakeme göndermez
-func (s *SubmissionService) UploadPhoto(ctx context.Context, userID, signLabel string, file multipart.File, header *multipart.FileHeader, _ *models.AIValidationResult) (*models.Submission, error) {
+func (s *SubmissionService) UploadPhoto(ctx context.Context, userID, signLabel, dominantHand string, file multipart.File, header *multipart.FileHeader, _ *models.AIValidationResult) (*models.Submission, error) {
 	rawLabel := strings.TrimSpace(signLabel)
 	if rawLabel == "" {
 		return nil, errors.New("lütfen yaptığınız işaretin etiketini sözlük listesinden seçiniz")
@@ -100,6 +100,11 @@ func (s *SubmissionService) UploadPhoto(ctx context.Context, userID, signLabel s
 	label, valid := s.dictService.ValidateLabel(rawLabel)
 	if !valid {
 		return nil, errors.New("seçilen işaret etiketi sözlük listesinde bulunamadı. Lütfen listeden geçerli bir kelime seçiniz")
+	}
+
+	// Kelime yönetici tarafından pasife alınmış mı veya kotası dolmuş mu kontrol et
+	if err := s.repo.CheckSignLabelAvailability(ctx, label); err != nil {
+		return nil, err
 	}
 
 	if file == nil || header == nil {
@@ -123,12 +128,18 @@ func (s *SubmissionService) UploadPhoto(ctx context.Context, userID, signLabel s
 		return nil, err
 	}
 
+	hand := strings.TrimSpace(dominantHand)
+	if hand != "left" && hand != "both" {
+		hand = "right"
+	}
+
 	// Veritabanı kaydı oluştur - status: draft (henüz hakeme gitmez)
 	sub := models.Submission{
-		UserID:    userID,
-		SignLabel: label,
-		ImageURL:  imageURL,
-		Status:    models.StatusDraft,
+		UserID:       userID,
+		SignLabel:    label,
+		DominantHand: hand,
+		ImageURL:     imageURL,
+		Status:       models.StatusDraft,
 	}
 
 	// batch_id ile kaydet
@@ -156,6 +167,11 @@ func (s *SubmissionService) UploadPhoto(ctx context.Context, userID, signLabel s
 	}
 
 	return &sub, nil
+}
+
+// GetDictionaryMetaForContributor katılımcı için acil veri bekleyen ve kotası dolmuş/pasif kelimeleri getirir
+func (s *SubmissionService) GetDictionaryMetaForContributor(ctx context.Context) ([]models.SignTaskItem, []string, int, error) {
+	return s.repo.GetDictionaryMetaForContributor(ctx)
 }
 
 // GetCurrentBatch kullanıcının mevcut taslak paketini fotoğraflarıyla getirir
