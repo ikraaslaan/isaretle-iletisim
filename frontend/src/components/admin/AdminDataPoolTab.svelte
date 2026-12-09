@@ -21,6 +21,7 @@
   let exporting = false;
   let error = '';
   let successMsg = '';
+  let previewMedia = null;
 
   const HAND_LABELS = {
     right: 'Sağ El',
@@ -76,6 +77,9 @@
   }
 
   async function handleArchivePackage(labelToArchive) {
+    if ((!labelToArchive || labelToArchive === 'ALL') && !confirm(`Bekleyen tüm yeni onaylı kayıtları (+${totalIncomingCount}) kalıcı arşive kaydetmek istiyor musunuz?`)) {
+      return;
+    }
     archiving = true;
     error = '';
     successMsg = '';
@@ -120,7 +124,7 @@
     <div class="header-info">
       <h3>5. ETİKET PAKETLERİ & KALICI VERİ ARŞİVİ</h3>
       <p>
-        Hakemlerin onayladığı fotoğraflar ilgili etiketin paketine düşer. Paketi kalıcı olarak kaydettiğinizde fotoğraflar gelen klasöründen kalkıp ana veri tabanı arşivine eklenir (Örn: Arşivde 100 veri varken +10 yeni fotoğraf kaydedildiğinde arşiv 110 olur).
+        Uzmanların onayladığı fotoğraflar ilgili etiketin paketine düşer. Paketi kalıcı olarak kaydettiğinizde fotoğraflar gelen klasöründen kalkıp ana veri tabanı arşivine eklenir (Örn: Arşivde 100 veri varken +10 yeni fotoğraf kaydedildiğinde arşiv 110 olur).
       </p>
     </div>
 
@@ -226,7 +230,7 @@
                 </div>
 
                 <div class="pkg-sub">
-                  <span>Hakem Bekleyen: {sp.pending_count}</span>
+                  <span>Uzman Bekleyen: {sp.pending_count}</span>
                   <span>Toplam Onaylı: {sp.approved_count}</span>
                 </div>
               </div>
@@ -332,7 +336,7 @@
             <div class="clean-folder-box">
               <strong>✅ Kayıt Bekleyen Yeni Onaylı Fotoğraf Bulunmuyor</strong>
               <p>
-                Hakemlerin onayladığı yeni fotoğraflar geldiğinde ilgili etiketin klasöründe (+N Yeni Onaylı) olarak belirecektir. Kalıcı kaydedilen fotoğraflar arayüzü yormamak için gizlenir ve doğrudan arşiv sayacına eklenir.
+                Uzmanların onayladığı yeni fotoğraflar geldiğinde ilgili etiketin klasöründe (+N Yeni Onaylı) olarak belirecektir. Kalıcı kaydedilen fotoğraflar arayüzü yormamak için gizlenir ve doğrudan arşiv sayacına eklenir.
               </p>
             </div>
           {/if}
@@ -342,10 +346,31 @@
           {#each submissions as sub (sub.id)}
             <div class="inc-card">
               <div class="img-box">
-                <a href={sub.image_url} target="_blank" rel="noreferrer">
-                  <img src={sub.image_url} alt={sub.sign_label} loading="lazy" />
-                </a>
-                <span class="ok-badge">✓ HAKEM ONAYLI</span>
+                {#if sub.media_type === 'video'}
+                  <button
+                    type="button"
+                    class="video-preview-trigger"
+                    on:click={() => (previewMedia = { url: sub.image_url, mediaType: 'video', label: sub.sign_label, durationMs: sub.duration_ms || 0 })}
+                    title="Videoyu oynat"
+                  >
+                    {#if sub.thumbnail_url}
+                      <img src={sub.thumbnail_url} alt={sub.sign_label} loading="lazy" />
+                    {:else}
+                      <div class="video-placeholder">🎥 VİDEO</div>
+                    {/if}
+                    <span class="video-chip">▶ {sub.duration_ms ? `${(sub.duration_ms / 1000).toFixed(1)}s` : 'Video'}</span>
+                  </button>
+                {:else}
+                  <button
+                    type="button"
+                    class="video-preview-trigger"
+                    on:click={() => (previewMedia = { url: sub.image_url, mediaType: 'image', label: sub.sign_label })}
+                    title="Görseli büyüt"
+                  >
+                    <img src={sub.image_url} alt={sub.sign_label} loading="lazy" />
+                  </button>
+                {/if}
+                <span class="ok-badge">✓ UZMAN ONAYLI</span>
                 <span class="hand-badge">✋ {HAND_LABELS[sub.dominant_hand] || 'Sağ El'}</span>
               </div>
               <div class="inc-meta">
@@ -357,7 +382,7 @@
                 </div>
                 <small><b>Katılımcı:</b> {sub.user_full_name || 'Katılımcı'}</small>
                 {#if sub.referee_full_name}
-                  <small><b>Onaylayan Hakem:</b> {sub.referee_full_name}</small>
+                  <small><b>Onaylayan Uzman:</b> {sub.referee_full_name}</small>
                 {/if}
               </div>
             </div>
@@ -368,7 +393,112 @@
   </div>
 </div>
 
+<svelte:window on:keydown={(e) => previewMedia && e.key === 'Escape' && (previewMedia = null)} />
+
+{#if previewMedia}
+  <div
+    class="dp-modal-backdrop"
+    role="dialog"
+    aria-modal="true"
+    tabindex="-1"
+    on:click|self={() => (previewMedia = null)}
+    on:keydown={(e) => e.key === 'Escape' && (previewMedia = null)}
+  >
+    <div class="dp-modal-box">
+      <div class="dp-modal-head">
+        <strong>{previewMedia.label} {previewMedia.mediaType === 'video' ? '(VİDEO)' : '(FOTOĞRAF)'}</strong>
+        <button type="button" class="dp-modal-close" on:click={() => (previewMedia = null)}>✕</button>
+      </div>
+      {#if previewMedia.mediaType === 'video'}
+        <video src={previewMedia.url} controls autoplay loop muted playsinline class="dp-modal-media"></video>
+      {:else}
+        <img src={previewMedia.url} alt={previewMedia.label} class="dp-modal-media" />
+      {/if}
+    </div>
+  </div>
+{/if}
+
 <style>
+  .video-preview-trigger {
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: none;
+    background: #0f172a;
+    cursor: pointer;
+    display: block;
+    position: relative;
+  }
+
+  .video-placeholder {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #e2e8f0;
+    font-weight: 700;
+    font-size: 13px;
+  }
+
+  .video-chip {
+    position: absolute;
+    left: 6px;
+    bottom: 6px;
+    background: rgba(15, 23, 42, 0.82);
+    color: #ffffff;
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 3px;
+  }
+
+  .dp-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.72);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 2000;
+  }
+
+  .dp-modal-box {
+    background: #ffffff;
+    border-radius: 6px;
+    max-width: 640px;
+    width: 100%;
+    overflow: hidden;
+    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.35);
+  }
+
+  .dp-modal-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 12px 16px;
+    background: #0f172a;
+    color: #ffffff;
+    font-size: 13.5px;
+  }
+
+  .dp-modal-close {
+    background: transparent;
+    border: 1px solid #334155;
+    color: #cbd5e1;
+    border-radius: 4px;
+    padding: 3px 8px;
+    cursor: pointer;
+  }
+
+  .dp-modal-media {
+    width: 100%;
+    max-height: 75vh;
+    object-fit: contain;
+    background: #020617;
+    display: block;
+  }
   .datapool-tab {
     display: flex;
     flex-direction: column;

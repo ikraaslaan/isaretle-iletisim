@@ -10,7 +10,7 @@
   const TABS = [
     { id: 'overview', label: '1. GENEL BAKIŞ' },
     { id: 'words', label: '2. KELİME & GÖREV YÖNETİMİ' },
-    { id: 'referees', label: '3. HAKEM YÖNETİMİ' },
+    { id: 'referees', label: '3. UZMAN YÖNETİMİ' },
     { id: 'moderation', label: '4. KULLANICILAR & MODERASYON' },
     { id: 'datapool', label: '5. ETİKET PAKETLERİ & ARŞİV' },
   ];
@@ -28,7 +28,7 @@
       <span class="role-chip">MERKEZİ YÖNETİM KONSOLU</span>
       <h2>TİD VERİ TOPLAMA PLATFORMU YÖNETİCİ PANELİ</h2>
       <p>
-        Kelime kotaları, hakem sapma (bias) ve zimmet denetimi, dinamik jüri konsensüs motoru ve doğrulanmış veri seti dışa aktarma merkezi.
+        Kelime kotaları, uzman sapma (bias) ve zimmet denetimi, dinamik jüri konsensüs motoru ve doğrulanmış veri seti dışa aktarma merkezi.
       </p>
     </div>
   </div>

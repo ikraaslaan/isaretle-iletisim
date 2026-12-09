@@ -11,7 +11,7 @@
     <div class="brand-badge">TİD</div>
     <div class="brand-text">
       <h2>TÜRK İŞARET DİLİ VERİ VE DOĞRULAMA PORTALI</h2>
-      <span class="subtext">Ulusal Veri Seti Toplama ve Hakem Denetim Sistemi</span>
+      <span class="subtext">Ulusal Veri Seti Toplama ve Uzman Denetim Sistemi</span>
     </div>
   </div>
 
@@ -23,7 +23,7 @@
           {#if $user.role === 'admin'}
             SİSTEM YÖNETİCİSİ
           {:else if $user.role === 'referee'}
-            HAKEM
+            UZMAN
           {:else}
             KATILIMCI
           {/if}

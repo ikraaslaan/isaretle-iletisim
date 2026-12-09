@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, onDestroy } from 'svelte';
   import { getAdminWords, updateAdminWordSetting } from '../../services/api.js';
 
   const ALPHABET = ['TÜMÜ', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'R', 'S', 'T', 'U', 'V', 'Y', 'Z'];
@@ -14,8 +14,10 @@
   let error = '';
   let successMsg = '';
   let debounceTimer = null;
+  let loadSeq = 0;
 
   export async function loadWords() {
+    const reqId = ++loadSeq;
     loading = true;
     error = '';
     try {
@@ -25,12 +27,17 @@
         activeLetter === 'TÜMÜ' ? '' : activeLetter,
         120
       );
+      if (reqId !== loadSeq) return;
       items = res.items || [];
       total = res.total || items.length;
     } catch (err) {
-      error = err.message;
+      if (reqId === loadSeq) {
+        error = err.message;
+      }
     } finally {
-      loading = false;
+      if (reqId === loadSeq) {
+        loading = false;
+      }
     }
   }
 
@@ -56,7 +63,14 @@
     savingLabel = item.sign_label;
     error = '';
     successMsg = '';
-    const updatedQuota = changes.target_quota !== undefined ? Number(changes.target_quota) : Number(item.target_quota || 1000);
+    const rawQuota = changes.target_quota !== undefined ? Number(changes.target_quota) : Number(item.target_quota || 1000);
+    if (!Number.isFinite(rawQuota) || rawQuota < 1 || rawQuota > 100000) {
+      error = 'Hedef kota 1 ile 100.000 arasında geçerli bir sayı olmalıdır.';
+      savingLabel = '';
+      await loadWords();
+      return;
+    }
+    const updatedQuota = Math.round(rawQuota);
     const updatedDisabled = changes.is_disabled !== undefined ? Boolean(changes.is_disabled) : Boolean(item.is_disabled);
     const updatedUrgent = changes.is_urgent !== undefined ? Boolean(changes.is_urgent) : Boolean(item.is_urgent);
 
@@ -66,6 +80,7 @@
       successMsg = `"${item.sign_label}" etiketi güncellendi.`;
     } catch (err) {
       error = err.message;
+      await loadWords();
     } finally {
       savingLabel = '';
     }
@@ -73,6 +88,10 @@
 
   onMount(() => {
     loadWords();
+  });
+
+  onDestroy(() => {
+    if (debounceTimer) clearTimeout(debounceTimer);
   });
 </script>
 
@@ -113,7 +132,7 @@
     <div class="search-row">
       <input
         type="text"
-        placeholder="97.144 TİD etiketi içinde kelime ara (ör: ANNE, OKUL, DOKTOR)..."
+        placeholder="TİD sözlüğü içinde kelime ara (ör: ANNE, OKUL, DOKTOR)..."
         value={searchQuery}
         on:input={handleSearchInput}
       />

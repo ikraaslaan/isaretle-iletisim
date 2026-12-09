@@ -22,8 +22,11 @@
   let actionInProgress = null;
   let errorMsg = '';
   let successMsg = '';
-  let previewImage = null;
+  let previewMedia = null; // { url, mediaType, label, durationMs }
   let pollTimer = null;
+  let pollAttempts = 0;
+  let batchDetailSeq = 0;
+  const MAX_POLL_ATTEMPTS = 25;
 
   $: draftSubmissions = submissions.filter((s) => s.status === 'draft' || s.status === 'ai_pending');
   $: canSubmitBatch = draftSubmissions.length > 0;
@@ -39,8 +42,10 @@
       const list = await getUserBatches();
       batches = list || [];
 
-      // Aktif (kotası dolmamış veya en güncel) paketin fotoğraf sayısını üst bileşene bildir
-      const activeBatch = batches.find((b) => b.photo_count < b.max_photos) || batches[0];
+      // Aktif (tamamlanmamış ve kotası dolmamış, yoksa tamamlanmamış en güncel) paketin fotoğraf sayısını bildir
+      const openBatch = batches.find((b) => b.status !== 'completed' && b.photo_count < b.max_photos);
+      const pendingBatch = batches.find((b) => b.status !== 'completed');
+      const activeBatch = openBatch || pendingBatch || null;
       draftPhotoCount = activeBatch ? activeBatch.photo_count : 0;
 
       if (keepSelection && selectedBatchId) {
@@ -67,16 +72,20 @@
       selectedBatch = null;
       submissions = [];
       if (pollTimer) clearTimeout(pollTimer);
+      pollAttempts = 0;
       return;
     }
     selectedBatchId = batchId;
+    pollAttempts = 0;
     await loadBatchDetails(batchId, false);
   }
 
   async function loadBatchDetails(batchId, silent = false) {
+    const reqId = ++batchDetailSeq;
     if (!silent) loadingDetails = true;
     try {
       const data = await getBatchDetails(batchId);
+      if (reqId !== batchDetailSeq || selectedBatchId !== batchId) return;
       selectedBatch = data.batch;
       submissions = data.submissions || [];
 
@@ -91,27 +100,35 @@
           : b
       );
 
-      const activeBatch = batches.find((b) => b.photo_count < b.max_photos) || batches[0];
+      const openBatch = batches.find((b) => b.status !== 'completed' && b.photo_count < b.max_photos);
+      const pendingBatch = batches.find((b) => b.status !== 'completed');
+      const activeBatch = openBatch || pendingBatch || null;
       draftPhotoCount = activeBatch ? activeBatch.photo_count : 0;
 
       schedulePoll();
     } catch (err) {
-      if (!silent) errorMsg = err.message || 'Paket içeriği yüklenemedi.';
+      if (!silent && reqId === batchDetailSeq) errorMsg = err.message || 'Paket içeriği yüklenemedi.';
     } finally {
-      if (!silent) loadingDetails = false;
+      if (!silent && reqId === batchDetailSeq) loadingDetails = false;
     }
   }
 
   function schedulePoll() {
     if (pollTimer) clearTimeout(pollTimer);
     if (!selectedBatchId) return;
-    const needsPoll = submissions.some((s) => !s.ai_validation_result);
-    if (needsPoll) {
+    // Yalnızca taslak aşamasındaki ve henüz AI sonucu gelmemiş gönderiler için sınırlı polling yap
+    const needsPoll = submissions.some(
+      (s) => (s.status === 'draft' || s.status === 'ai_pending') && !s.ai_validation_result
+    );
+    if (needsPoll && pollAttempts < MAX_POLL_ATTEMPTS) {
+      pollAttempts += 1;
       pollTimer = setTimeout(() => {
         if (selectedBatchId) {
           loadBatchDetails(selectedBatchId, true);
         }
       }, 3000);
+    } else if (!needsPoll) {
+      pollAttempts = 0;
     }
   }
 
@@ -131,21 +148,23 @@
 
   async function handleDelete(sub, isRetake = false) {
     if (actionInProgress) return;
-    if (!isRetake && !confirm(`"${sub.sign_label}" fotoğrafını paketten silmek istediğinize emin misiniz?`)) {
+    const itemWord = sub.media_type === 'video' ? 'videosunu' : 'fotoğrafını';
+    if (!isRetake && !confirm(`"${sub.sign_label}" ${itemWord} paketten silmek istediğinize emin misiniz?`)) {
       return;
     }
     actionInProgress = sub.id;
     errorMsg = '';
     try {
       const labelToRetake = sub.sign_label;
+      const mediaTypeToRetake = sub.media_type || 'image';
       await deleteSubmission(sub.id);
       await loadBatchDetails(selectedBatchId, true);
       dispatch('changed');
       if (isRetake) {
-        dispatch('retake', { signLabel: labelToRetake });
+        dispatch('retake', { signLabel: labelToRetake, mediaType: mediaTypeToRetake });
       }
     } catch (err) {
-      errorMsg = err.message || 'Fotoğraf silinemedi.';
+      errorMsg = err.message || 'Kayıt silinemedi.';
     } finally {
       actionInProgress = null;
     }
@@ -154,7 +173,7 @@
   async function handleSubmitBatch() {
     if (!selectedBatch) return;
     if (draftSubmissions.length === 0) {
-      errorMsg = 'Pakette hakeme gönderilecek yeni fotoğraf bulunmuyor.';
+      errorMsg = 'Pakette uzmana gönderilecek yeni fotoğraf bulunmuyor.';
       return;
     }
 
@@ -163,12 +182,12 @@
     );
     if (unconfirmedLow.length > 0) {
       const proceed = confirm(
-        `Pakette düşük LLM skorlu ${unconfirmedLow.length} fotoğraf var. Bunları da paketin içinde tutarak ${draftSubmissions.length} fotoğrafı hakeme göndermek istiyor musunuz?`
+        `Pakette düşük LLM skorlu ${unconfirmedLow.length} fotoğraf var. Bunları da paketin içinde tutarak ${draftSubmissions.length} fotoğrafı uzmana göndermek istiyor musunuz?`
       );
       if (!proceed) return;
     } else {
       const proceed = confirm(
-        `Paket #${selectedBatch.batch_number} içerisindeki ${draftSubmissions.length} fotoğrafı hakem incelemesine göndermek istiyor musunuz?`
+        `Paket #${selectedBatch.batch_number} içerisindeki ${draftSubmissions.length} fotoğrafı uzman incelemesine göndermek istiyor musunuz?`
       );
       if (!proceed) return;
     }
@@ -180,14 +199,14 @@
       await submitBatch(selectedBatch.id);
       const remaining = Math.max(0, selectedBatch.max_photos - submissions.length);
       if (remaining > 0) {
-        successMsg = `Paket #${selectedBatch.batch_number} hakeme gönderildi. Paket kotası (${submissions.length}/${selectedBatch.max_photos}) henüz dolmadığı için yeni çekeceğiniz fotoğraflar aynı pakete ilave edilecektir.`;
+        successMsg = `Paket #${selectedBatch.batch_number} uzmana gönderildi. Paket kotası (${submissions.length}/${selectedBatch.max_photos}) henüz dolmadığı için yeni çekeceğiniz fotoğraflar aynı pakete ilave edilecektir.`;
       } else {
-        successMsg = `Paket #${selectedBatch.batch_number} (${submissions.length}/${selectedBatch.max_photos}) tam kapasiteyle hakeme gönderildi.`;
+        successMsg = `Paket #${selectedBatch.batch_number} (${submissions.length}/${selectedBatch.max_photos}) tam kapasiteyle uzmana gönderildi.`;
       }
       await loadBatches(true);
       dispatch('submitted');
     } catch (err) {
-      errorMsg = err.message || 'Paket hakeme gönderilemedi.';
+      errorMsg = err.message || 'Paket uzmana gönderilemedi.';
     } finally {
       submitting = false;
     }
@@ -277,7 +296,7 @@
             {#if b.status === 'completed'}
               <span class="folder-badge submitted">TAMAMLANDI (12/12)</span>
             {:else if b.photo_count >= b.max_photos && b.draft_count === 0}
-              <span class="folder-badge draft">HAKEM DEĞERLENDİRMESİNDE (12/12)</span>
+              <span class="folder-badge draft">UZMAN DEĞERLENDİRMESİNDE (12/12)</span>
             {:else if b.draft_count > 0}
               <span class="folder-badge draft">{b.draft_count} YENİ FOTOĞRAF</span>
             {:else if b.status === 'submitted'}
@@ -313,11 +332,11 @@
           </div>
           <p class="table-sub">
             {#if submissions.length < selectedBatch.max_photos}
-              Paket kotası ({selectedBatch.max_photos}) dolana kadar yeni çektiğiniz fotoğraflar bu pakete ilave edilir. Yeni paket ancak bu paket dolup hakem tarafından değerlendirildikten sonra açılır.
+              Paket kotası ({selectedBatch.max_photos}) dolana kadar yeni çektiğiniz fotoğraflar bu pakete ilave edilir. Yeni paket ancak bu paket dolup uzman tarafından değerlendirildikten sonra açılır.
             {:else if selectedBatch.status === 'completed'}
-              Bu paket hakem tarafından tamamen değerlendirilmiştir.
+              Bu paket uzman tarafından tamamen değerlendirilmiştir.
             {:else}
-              Paket kotası ({selectedBatch.max_photos}/{selectedBatch.max_photos}) dolmuştur. Hakem bu paketteki tüm fotoğrafları değerlendirdikten sonra yeni paket açılacaktır.
+              Paket kotası ({selectedBatch.max_photos}/{selectedBatch.max_photos}) dolmuştur. Uzman bu paketteki tüm fotoğrafları değerlendirdikten sonra yeni paket açılacaktır.
             {/if}
           </p>
         </div>
@@ -331,7 +350,7 @@
           {#if submitting}
             Paketi Gönderiyor...
           {:else if canSubmitBatch}
-            Paketi Hakeme Gönder ({draftSubmissions.length} Fotoğraf)
+            Paketi Uzmana Gönder ({draftSubmissions.length} Fotoğraf)
           {:else}
             Paketteki Fotoğraflar Gönderildi
           {/if}
@@ -361,21 +380,43 @@
             <tbody>
               {#each submissions as sub (sub.id)}
                 <tr>
-                  <!-- Küçük Görsel -->
+                  <!-- Küçük Görsel / Video Kapak -->
                   <td class="thumb-col">
                     <button
                       type="button"
                       class="thumb-btn"
-                      on:click={() => (previewImage = sub.image_url)}
-                      title="Büyütmek için tıklayın"
+                      on:click={() =>
+                        (previewMedia = {
+                          url: sub.image_url,
+                          mediaType: sub.media_type || 'image',
+                          label: sub.sign_label,
+                          durationMs: sub.duration_ms || 0,
+                        })}
+                      title={sub.media_type === 'video' ? 'Videoyu izlemek için tıklayın' : 'Büyütmek için tıklayın'}
                     >
-                      <img src={sub.image_url} alt={sub.sign_label} class="thumb-img" />
+                      {#if sub.media_type === 'video'}
+                        <div class="video-thumb-wrap">
+                          {#if sub.thumbnail_url}
+                            <img src={sub.thumbnail_url} alt={sub.sign_label} class="thumb-img" />
+                          {:else}
+                            <div class="video-thumb-fallback">🎥</div>
+                          {/if}
+                          <span class="video-badge-mini">
+                            ▶ {sub.duration_ms ? `${(sub.duration_ms / 1000).toFixed(1)}s` : 'Video'}
+                          </span>
+                        </div>
+                      {:else}
+                        <img src={sub.image_url} alt={sub.sign_label} class="thumb-img" />
+                      {/if}
                     </button>
                   </td>
 
                   <!-- İşaret Adı -->
                   <td class="label-col">
                     <strong>{sub.sign_label}</strong>
+                    {#if sub.media_type === 'video'}
+                      <span class="media-type-chip video">VİDEO</span>
+                    {/if}
                   </td>
 
                   <!-- LLM Skoru -->
@@ -392,15 +433,15 @@
                   <!-- Durum / Bildirim -->
                   <td class="status-col">
                     {#if sub.status === 'approved'}
-                      <span class="status-pill approved">HAKEM ONAYLADI</span>
+                      <span class="status-pill approved">UZMAN ONAYLADI</span>
                     {:else if sub.status === 'rejected'}
-                      <span class="status-pill rejected">HAKEM REDDETTİ</span>
+                      <span class="status-pill rejected">UZMAN REDDETTİ</span>
                     {:else if sub.status === 'irrelevant'}
                       <span class="status-pill rejected">ALAKASIZ GÖRSEL (-10 PUAN)</span>
                     {:else if sub.status === 'feedback'}
                       <span class="status-pill warning">DÜZELTME İSTENDİ</span>
                     {:else if sub.status === 'pending'}
-                      <span class="status-pill pending">HAKEM SIRASINDA</span>
+                      <span class="status-pill pending">UZMAN SIRASINDA</span>
                     {:else if !sub.ai_validation_result}
                       <span class="status-pill waiting">LLM İNCELEMESİNDE</span>
                     {:else if isAIApproved(sub)}
@@ -415,7 +456,7 @@
                   <!-- Açıklama -->
                   <td class="desc-col">
                     {#if sub.rejection_reason}
-                      <div class="referee-note-box">Hakem Notu: {sub.rejection_reason}</div>
+                      <div class="referee-note-box">Uzman Notu: {sub.rejection_reason}</div>
                     {:else if sub.ai_validation_result}
                       <div class="ai-desc-text">
                         <span>{sub.ai_validation_result.reasoning || '-'}</span>
@@ -423,6 +464,10 @@
                           <small class="issue-line">Kusur: {sub.ai_validation_result.issues}</small>
                         {/if}
                       </div>
+                    {:else if sub.media_type === 'video'}
+                      <span class="muted">
+                        LLM video karelerini inceliyor ({sub.duration_ms ? `${(sub.duration_ms / 1000).toFixed(1)} sn` : 'video'})...
+                      </span>
                     {:else}
                       <span class="muted">LLM fotoğraf kalitesini inceliyor...</span>
                     {/if}
@@ -463,7 +508,7 @@
                         </button>
                       </div>
                     {:else}
-                      <span class="locked-label">Hakeme Gönderildi</span>
+                      <span class="locked-label">Uzmana Gönderildi</span>
                     {/if}
                   </td>
                 </tr>
@@ -486,7 +531,7 @@
               disabled={submitting}
               on:click={handleSubmitBatch}
             >
-              {submitting ? 'Paketi Gönderiyor...' : `Paketi Hakeme Gönder (${draftSubmissions.length} Fotoğraf)`}
+              {submitting ? 'Paketi Gönderiyor...' : `Paketi Uzmana Gönder (${draftSubmissions.length} Fotoğraf)`}
             </button>
           {/if}
         </div>
@@ -495,24 +540,41 @@
   {/if}
 </div>
 
-<!-- Görsel Önizleme Modalı -->
-{#if previewImage}
+<!-- Görsel / Video Önizleme Modalı -->
+{#if previewMedia}
   <div
     class="modal-backdrop"
     role="dialog"
     aria-modal="true"
     tabindex="-1"
-    on:click={() => (previewImage = null)}
-    on:keydown={(e) => e.key === 'Escape' && (previewImage = null)}
+    on:click={() => (previewMedia = null)}
+    on:keydown={(e) => e.key === 'Escape' && (previewMedia = null)}
   >
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <div class="modal-content" on:click|stopPropagation>
       <div class="modal-bar">
-        <span>GÖRSEL ÖN İZLEME</span>
-        <button type="button" class="modal-close" on:click={() => (previewImage = null)}>KAPAT</button>
+        <span>
+          {previewMedia.mediaType === 'video' ? 'VİDEO ÖN İZLEME' : 'GÖRSEL ÖN İZLEME'}
+          {#if previewMedia.label}
+            — {previewMedia.label}
+          {/if}
+        </span>
+        <button type="button" class="modal-close" on:click={() => (previewMedia = null)}>KAPAT</button>
       </div>
-      <img src={previewImage} alt="Ön İzleme" class="modal-img" />
+      {#if previewMedia.mediaType === 'video'}
+        <video
+          src={previewMedia.url}
+          controls
+          autoplay
+          loop
+          muted
+          playsinline
+          class="modal-video"
+        ></video>
+      {:else}
+        <img src={previewMedia.url} alt="Ön İzleme" class="modal-img" />
+      {/if}
     </div>
   </div>
 {/if}
@@ -1072,5 +1134,57 @@
     max-height: calc(90vh - 50px);
     object-fit: contain;
     background: #000000;
+  }
+
+  .modal-video {
+    max-width: 100%;
+    max-height: calc(90vh - 50px);
+    background: #000000;
+    display: block;
+  }
+
+  .video-thumb-wrap {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #0f172a;
+  }
+
+  .video-thumb-fallback {
+    width: 64px;
+    height: 64px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 24px;
+    color: #ffffff;
+  }
+
+  .video-badge-mini {
+    position: absolute;
+    bottom: 2px;
+    right: 2px;
+    background: rgba(15, 23, 42, 0.85);
+    color: #ffffff;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 3px;
+  }
+
+  .media-type-chip.video {
+    display: inline-block;
+    margin-left: 6px;
+    background: #eff6ff;
+    color: #1d4ed8;
+    border: 1px solid #bfdbfe;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 4px;
+    vertical-align: middle;
   }
 </style>

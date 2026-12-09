@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, onDestroy } from 'svelte';
   import {
     getAdminUsers,
     moderateUserByAdmin,
@@ -20,20 +20,27 @@
   let error = '';
   let successMsg = '';
   let debounceTimer = null;
+  let loadSeq = 0;
 
   export async function loadUsers() {
+    const reqId = ++loadSeq;
     loading = true;
     error = '';
     try {
       const res = await getAdminUsers(filter, search);
+      if (reqId !== loadSeq) return;
       users = res.users || [];
       if (res.settings) {
         settings = { ...settings, ...res.settings };
       }
     } catch (err) {
-      error = err.message;
+      if (reqId === loadSeq) {
+        error = err.message;
+      }
     } finally {
-      loading = false;
+      if (reqId === loadSeq) {
+        loading = false;
+      }
     }
   }
 
@@ -62,7 +69,7 @@
         settings.lock_timeout_hours
       );
       settings = { ...settings, ...updated };
-      successMsg = `Jüri Motoru (${settings.jury_size} Hakem / ${settings.vote_threshold} Oy Erken Kapanma) ve sistem ayarları güncellendi.`;
+      successMsg = `Jüri Motoru (${settings.jury_size} Uzman / ${settings.vote_threshold} Oy Erken Kapanma) ve sistem ayarları güncellendi.`;
     } catch (err) {
       error = err.message;
     } finally {
@@ -71,6 +78,9 @@
   }
 
   async function handleOverrule(user, action) {
+    if (action === 'ban' && !confirm(`"${user.full_name}" kullanıcısını kalıcı olarak engellemek (banlamak) istiyor musunuz?`)) {
+      return;
+    }
     error = '';
     successMsg = '';
     let reason = '';
@@ -98,21 +108,25 @@
   onMount(() => {
     loadUsers();
   });
+
+  onDestroy(() => {
+    if (debounceTimer) clearTimeout(debounceTimer);
+  });
 </script>
 
 <div class="moderation-tab">
   <!-- Dinamik Jüri Motoru Ayar Kartı -->
   <div class="jury-card">
     <div class="jury-info">
-      <h3>⚖️ ESNEK JÜRİ MOTORU (N-HAKEMLİ KONSENSÜS & ERKEN KAPANMA)</h3>
+      <h3>⚖️ ESNEK JÜRİ MOTORU (N-UZMANLI KONSENSÜS & ERKEN KAPANMA)</h3>
       <p>
-        Puanı 0'ın altına düşen veya spama atılan kullanıcılar için jüri büyüklüğünü ve erken kapanma oy eşiğini belirleyin. Çoğunluk eşiği sağlandığı anda oylama otomatik kapanır ve diğer hakemlerin iş yükü kesilir.
+        Puanı 0'ın altına düşen veya spama atılan kullanıcılar için jüri büyüklüğünü ve erken kapanma oy eşiğini belirleyin. Çoğunluk eşiği sağlandığı anda oylama otomatik kapanır ve diğer uzmanların iş yükü kesilir.
       </p>
     </div>
 
     <form class="jury-form" on:submit|preventDefault={handleSaveSettings}>
       <div class="field">
-        <label for="j-size">Jüri Hakem Sayısı (N)</label>
+        <label for="j-size">Jüri Uzman Sayısı (N)</label>
         <input id="j-size" type="number" min="1" max="50" bind:value={settings.jury_size} />
       </div>
       <div class="field">
@@ -227,8 +241,17 @@
                 <div class="thumbs">
                   {#each u.sample_submissions as sub}
                     <a href={sub.image_url} target="_blank" rel="noreferrer" class="thumb-item">
-                      <img src={sub.image_url} alt={sub.sign_label} />
-                      <span>{sub.sign_label}</span>
+                      {#if sub.media_type === 'video'}
+                        {#if sub.thumbnail_url}
+                          <img src={sub.thumbnail_url} alt={sub.sign_label} />
+                        {:else}
+                          <div class="thumb-video-fallback">🎥</div>
+                        {/if}
+                        <span>🎥 {sub.sign_label}</span>
+                      {:else}
+                        <img src={sub.image_url} alt={sub.sign_label} />
+                        <span>{sub.sign_label}</span>
+                      {/if}
                     </a>
                   {/each}
                 </div>
@@ -650,5 +673,15 @@
     background: #f0fdf4;
     color: #166534;
     border: 1px solid #bbf7d0;
+  }
+  .thumb-video-fallback {
+    width: 100%;
+    height: 58px;
+    background: #0f172a;
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
   }
 </style>

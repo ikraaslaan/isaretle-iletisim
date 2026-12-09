@@ -1,6 +1,6 @@
 # İşaretle İletişim — Türk İşaret Dili Veri ve Doğrulama Portalı
 
-Kitle kaynaklı (crowdsourced) Türk İşaret Dili (TİD) görsel veri toplama, yerel yapay zeka (Vision LLM - Ollama) ön kalite denetimi ve hakem heyeti doğrulama sistemi.
+Kitle kaynaklı (crowdsourced) Türk İşaret Dili (TİD) görsel veri toplama, yerel yapay zeka (Vision LLM - Ollama) ön kalite denetimi ve uzman heyeti doğrulama sistemi.
 
 ## Mimari ve Teknoloji Yığını
 
@@ -13,14 +13,14 @@ Kitle kaynaklı (crowdsourced) Türk İşaret Dili (TİD) görsel veri toplama, 
 
 1. **Rol Tabanlı Erişim Kontrolü (RBAC):**
    - **Katılımcı (`contributor`):** Kamera (5 sn sayaçlı veya anlık) ya da dosya üzerinden işaret fotoğrafı yükler, el odak alanını kırpar (`512x512`) ve paket yönetir.
-   - **Hakem (`referee`):** Katılımcı paketlerini zimmetine alır (`claim`), fotoğrafları onaylar (`+0.25` puan), reddeder (`0` puan) veya alakasız (`-10.00` puan) olarak işaretler; kara liste oylamalarına katılır.
-   - **Sistem Yöneticisi (`admin`):** Yeni hakem hesapları tanımlar ve tüm hakem yetkilerine sahiptir.
+   - **Uzman (`referee`):** Katılımcı paketlerini zimmetine alır (`claim`), fotoğrafları onaylar (`+0.25` puan), reddeder (`0` puan) veya alakasız (`-10.00` puan) olarak işaretler; kara liste oylamalarına katılır.
+   - **Sistem Yöneticisi (`admin`):** Yeni uzman hesapları tanımlar ve tüm uzman yetkilerine sahiptir.
 2. **12 Fotoğraflık Paket (Batch) ve Kota Sistemi:**
-   - Her paket azami **12 fotoğraf** alır. Mevcut paket kotası dolmadan ve hakem tarafından tamamı incelenmeden yeni paket açılmaz.
+   - Her paket azami **12 fotoğraf** alır. Mevcut paket kotası dolmadan ve uzman tarafından tamamı incelenmeden yeni paket açılmaz.
 3. **Asenkron Yapay Zeka Ön Denetimi:**
    - Yüklenen her fotoğraf arka plan işçisi (`startAIWorker`) tarafından yerel Ollama modeline gönderilir ve teknik kalite skoru (`0-100`) hesaplanır (`>= 70` onaylı).
 4. **Kredi Puanı ve Kara Liste Konsensüsü:**
-   - Katılımcılar `50.00` kredi puanı ile başlar. Puanı `0` altına düşen veya hakem tarafından doğrudan spama sevk edilen kullanıcılar kurul oylamasına (`in_review`) alınır. Aktif hakemlerin salt çoğunluğu (`> %50`) ile ihraç (`banned`) veya af (`forgive` -> `50.00` puan) kararı uygulanır.
+   - Katılımcılar `50.00` kredi puanı ile başlar. Puanı `0` altına düşen veya uzman tarafından doğrudan spama sevk edilen kullanıcılar kurul oylamasına (`in_review`) alınır. Aktif uzmanların salt çoğunluğu (`> %50`) ile ihraç (`banned`) veya af (`forgive` -> `50.00` puan) kararı uygulanır.
 
 ## Kurulum ve Çalıştırma
 

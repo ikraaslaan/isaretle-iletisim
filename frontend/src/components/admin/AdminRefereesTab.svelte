@@ -35,7 +35,7 @@
     loadingCreate = true;
     try {
       const newRef = await createReferee(fullName, email, password);
-      successMsg = `Hakem "${newRef.full_name}" başarıyla tanımlandı.`;
+      successMsg = `Uzman "${newRef.full_name}" başarıyla tanımlandı.`;
       fullName = '';
       email = '';
       password = '';
@@ -48,6 +48,9 @@
   }
 
   async function handleToggleReferee(ref) {
+    if (ref.is_active && !confirm(`"${ref.full_name}" uzmanının yetkisini dondurmak ve üzerindeki zimmetleri boşa çıkarmak istiyor musunuz?`)) {
+      return;
+    }
     error = '';
     successMsg = '';
     try {
@@ -72,6 +75,9 @@
   }
 
   async function handleUnlockOverdueAll() {
+    if (!confirm('Süresi dolmuş tüm uzman zimmet kilitlerini topluca çözmek istiyor musunuz?')) {
+      return;
+    }
     error = '';
     successMsg = '';
     try {
@@ -91,9 +97,9 @@
 <div class="referees-tab">
   <div class="header-card">
     <div>
-      <h3>HAKEM YÖNETİMİ, SAPMA (BIAS) ANALİZİ & ZİMMET KİLİT KONTROLÜ</h3>
+      <h3>UZMAN YÖNETİMİ, SAPMA (BIAS) ANALİZİ & ZİMMET KİLİT KONTROLÜ</h3>
       <p>
-        Yeni hakem tanımlama, yetki dondurma, onay/ret/spam dağılımı üzerinden sapma (bias) denetimi ve 72 saati aşan veya takılı kalan paket zimmetlerini zorla çözme (Force Unlock) ekranı.
+        Yeni uzman tanımlama, yetki dondurma, onay/ret/spam dağılımı üzerinden sapma (bias) denetimi ve 72 saati aşan veya takılı kalan paket zimmetlerini zorla çözme (Force Unlock) ekranı.
       </p>
     </div>
     <button class="btn-secondary" on:click={handleUnlockOverdueAll}>
@@ -109,9 +115,9 @@
   {/if}
 
   <div class="grid">
-    <!-- Yeni Hakem Formu -->
+    <!-- Yeni Uzman Formu -->
     <div class="card form-card">
-      <h4 class="card-title">YENİ HAKEM TANIMLAMA</h4>
+      <h4 class="card-title">YENİ UZMAN TANIMLAMA</h4>
       <form on:submit|preventDefault={handleCreateReferee}>
         <div class="form-group">
           <label for="ref-name">Ad Soyad</label>
@@ -120,7 +126,7 @@
 
         <div class="form-group">
           <label for="ref-email">Kurumsal E-Posta</label>
-          <input id="ref-email" type="email" placeholder="hakem@isaretle.org" bind:value={email} required />
+          <input id="ref-email" type="email" placeholder="uzman@isaretle.org" bind:value={email} required />
         </div>
 
         <div class="form-group">
@@ -129,30 +135,30 @@
         </div>
 
         <button type="submit" class="btn-primary" disabled={loadingCreate}>
-          {loadingCreate ? 'KAYDEDİLİYOR...' : 'HAKEMİ TANIMLA'}
+          {loadingCreate ? 'KAYDEDİLİYOR...' : 'UZMANI TANIMLA'}
         </button>
       </form>
     </div>
 
-    <!-- Hakem Performans ve Bias Tablosu -->
+    <!-- Uzman Performans ve Bias Tablosu -->
     <div class="card list-card">
       <div class="list-head">
-        <h4 class="card-title">YETKİLİ HAKEMLER VE PERFORMANS DENETİMİ ({referees.length})</h4>
+        <h4 class="card-title">YETKİLİ UZMANLAR VE PERFORMANS DENETİMİ ({referees.length})</h4>
         <button class="btn-small" on:click={fetchReferees} disabled={loadingList}>
           {loadingList ? '...' : 'YENİLE'}
         </button>
       </div>
 
       {#if loadingList}
-        <div class="empty-state">Hakem performans ve bias verileri hesaplanıyor...</div>
+        <div class="empty-state">Uzman performans ve bias verileri hesaplanıyor...</div>
       {:else if referees.length === 0}
-        <div class="empty-state">Sistemde kayıtlı hakem bulunmuyor.</div>
+        <div class="empty-state">Sistemde kayıtlı uzman bulunmuyor.</div>
       {:else}
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>HAKEM BİLGİSİ</th>
+                <th>UZMAN BİLGİSİ</th>
                 <th>İNCELEME & ORANLAR</th>
                 <th>SAPMA (BIAS) ANALİZİ</th>
                 <th>AKTİF ZİMMETLER (KİLİT ÇÖZME)</th>

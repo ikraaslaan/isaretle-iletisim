@@ -25,7 +25,13 @@
   let currentSubIndex = 0;
   let reviewNote = '';
   let reviewing = false;
-  let previewImage = null;
+  let previewMedia = null; // { url, mediaType, label }
+  let playbackRate = 1.0;
+  let reviewVideoEl;
+
+  $: if (reviewVideoEl) {
+    reviewVideoEl.playbackRate = playbackRate;
+  }
 
   // Spama Sevk Etme Modalı
   let showSpamModal = false;
@@ -37,9 +43,9 @@
   let votingUser = null;
 
   // 1. İnceleme Havuzunu Getir
-  async function loadBatches() {
+  async function loadBatches(preserveError = false) {
     loadingBatches = true;
-    errorMsg = '';
+    if (!preserveError) errorMsg = '';
     try {
       batches = await getRefereeBatches();
       const myLocked = batches.find((b) => b.is_locked_to_me);
@@ -47,7 +53,9 @@
         await selectBatchForReview(myLocked.user_id, false);
       }
     } catch (err) {
-      errorMsg = err.message || 'Kullanıcı havuzu alınamadı.';
+      if (!preserveError) {
+        errorMsg = err.message || 'Kullanıcı havuzu alınamadı.';
+      }
     } finally {
       loadingBatches = false;
     }
@@ -82,7 +90,7 @@
       activeTab = 'review';
     } catch (err) {
       errorMsg = err.message || 'Kullanıcı paketine erişilemedi.';
-      await loadBatches();
+      await loadBatches(true);
     }
   }
 
@@ -192,6 +200,7 @@
 
   onMount(() => {
     loadBatches();
+    loadBlacklist();
   });
 </script>
 
@@ -200,7 +209,7 @@
   <div class="panel-header">
     <div class="header-main">
       <div class="header-titles">
-        <h2>HAKEM DEĞERLENDİRME VE DOĞRULAMA PANELİ</h2>
+        <h2>UZMAN DEĞERLENDİRME VE DOĞRULAMA PANELİ</h2>
         <p class="subtitle">Katılımcı veri paketlerini inceleyin, standartlara uygunluk kararı verin ve kara liste oylamalarını yönetin.</p>
       </div>
     </div>
@@ -255,8 +264,8 @@
   {#if activeTab === 'batches'}
     <div class="tab-content">
       <div class="info-banner">
-        <strong>Atama Prosedürü:</strong> Bir katılımcının tüm gönderileri bütünlük açısından tek bir hakeme zimmetlenir.
-        İnceleme başlatıldığında ilgili paket diğer hakemlere kilitlenir.
+        <strong>Atama Prosedürü:</strong> Bir katılımcının tüm gönderileri bütünlük açısından tek bir uzmana zimmetlenir.
+        İnceleme başlatıldığında ilgili paket diğer uzmanlara kilitlenir.
       </div>
 
       {#if loadingBatches}
@@ -290,7 +299,7 @@
                   {#if b.is_locked_to_me}
                     <span class="status-tag mine">SİZE REZERVE</span>
                   {:else if b.assigned_referee_id}
-                    <span class="status-tag locked">REZERVE: {b.assigned_referee_name || 'HAKEM'}</span>
+                    <span class="status-tag locked">REZERVE: {b.assigned_referee_name || 'UZMAN'}</span>
                   {:else}
                     <span class="status-tag open">İNCELEMEYE AÇIK</span>
                   {/if}
@@ -356,17 +365,65 @@
         {#if activeSubmissions[currentSubIndex]}
           {@const sub = activeSubmissions[currentSubIndex]}
           <div class="review-main-card">
-            <!-- Sol: Büyük Fotoğraf -->
+            <!-- Sol: Büyük Fotoğraf veya Video Oynatıcı -->
             <div class="photo-viewer">
-              <button
-                type="button"
-                class="photo-btn"
-                on:click={() => (previewImage = sub.image_url)}
-                title="Görseli büyütmek için tıklayınız"
-              >
-                <img src={sub.image_url} alt={sub.sign_label} class="review-image" />
-                <span class="zoom-hint">Tam Boyutta Görüntüle</span>
-              </button>
+              {#if sub.media_type === 'video'}
+                <div class="ref-video-box">
+                  <video
+                    bind:this={reviewVideoEl}
+                    src={sub.image_url}
+                    controls
+                    autoplay
+                    loop
+                    muted
+                    playsinline
+                    on:loadedmetadata={() => {
+                      if (reviewVideoEl) reviewVideoEl.playbackRate = playbackRate;
+                    }}
+                    class="review-video"
+                  ></video>
+                  <div class="ref-video-toolbar">
+                    <span class="ref-video-badge">
+                      🎥 VİDEO {sub.duration_ms ? `(${(sub.duration_ms / 1000).toFixed(1)} sn)` : ''}
+                    </span>
+                    <div class="ref-speed-group">
+                      <button
+                        type="button"
+                        class="ref-speed-btn {playbackRate === 0.5 ? 'active' : ''}"
+                        on:click={() => (playbackRate = 0.5)}
+                      >
+                        0.5x Yavaş
+                      </button>
+                      <button
+                        type="button"
+                        class="ref-speed-btn {playbackRate === 1.0 ? 'active' : ''}"
+                        on:click={() => (playbackRate = 1.0)}
+                      >
+                        1x Normal
+                      </button>
+                      <button
+                        type="button"
+                        class="ref-speed-btn"
+                        on:click={() =>
+                          (previewMedia = { url: sub.image_url, mediaType: 'video', label: sub.sign_label })}
+                      >
+                        Tam Ekran
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              {:else}
+                <button
+                  type="button"
+                  class="photo-btn"
+                  on:click={() =>
+                    (previewMedia = { url: sub.image_url, mediaType: 'image', label: sub.sign_label })}
+                  title="Görseli büyütmek için tıklayınız"
+                >
+                  <img src={sub.image_url} alt={sub.sign_label} class="review-image" />
+                  <span class="zoom-hint">Tam Boyutta Görüntüle</span>
+                </button>
+              {/if}
             </div>
 
             <!-- Sağ: Panel Bilgileri ve Karar Butonları -->
@@ -376,9 +433,9 @@
                 <h1 class="sign-title">{sub.sign_label}</h1>
               </div>
 
-              <!-- Hakem Notu -->
+              <!-- Uzman Notu -->
               <div class="note-input-group">
-                <label for="review-note">Hakem Açıklaması / İnceleme Notu (İsteğe Bağlı):</label>
+                <label for="review-note">Uzman Açıklaması / İnceleme Notu (İsteğe Bağlı):</label>
                 <textarea
                   id="review-note"
                   rows="3"
@@ -389,7 +446,7 @@
 
               <!-- Karar Butonları -->
               <div class="decision-section">
-                <span class="decision-label">HAKEM DEĞERLENDİRME KARARI</span>
+                <span class="decision-label">UZMAN DEĞERLENDİRME KARARI</span>
                 <div class="decision-buttons">
                   <button
                     type="button"
@@ -439,11 +496,11 @@
       {/if}
     </div>
 
-  <!-- SEKME 3: KARA LİSTE & ORTAK HAKEM OYLAMASI -->
+  <!-- SEKME 3: KARA LİSTE & ORTAK UZMAN OYLAMASI -->
   {:else if activeTab === 'blacklist'}
     <div class="tab-content">
       <div class="info-banner warning">
-        <strong>Kurul Oylama Kuralı:</strong> Kredi puanı 0 altına düşen veya hakem tarafından sevk edilen kullanıcılar bu listede yer alır.
+        <strong>Kurul Oylama Kuralı:</strong> Kredi puanı 0 altına düşen veya uzman tarafından sevk edilen kullanıcılar bu listede yer alır.
         Salt çoğunluk (%50 üzeri) sağlandığında kullanıcının sistem erişimi sonlandırılır.
       </div>
 
@@ -479,11 +536,16 @@
                       <button
                         type="button"
                         class="thumb-btn"
-                        on:click={() => (previewImage = s.image_url)}
+                        on:click={() =>
+                          (previewMedia = {
+                            url: s.image_url,
+                            mediaType: s.media_type || 'image',
+                            label: s.sign_label,
+                          })}
                         title="{s.sign_label} ({s.status})"
                       >
-                        <img src={s.image_url} alt={s.sign_label} />
-                        <span class="thumb-lbl">{s.sign_label}</span>
+                        <img src={s.media_type === 'video' && s.thumbnail_url ? s.thumbnail_url : s.image_url} alt={s.sign_label} />
+                        <span class="thumb-lbl">{s.media_type === 'video' ? '🎥 ' : ''}{s.sign_label}</span>
                       </button>
                     {/each}
                   </div>
@@ -495,7 +557,7 @@
                 <div class="vote-numbers">
                   <span class="vote-stat ban">İhraç Oyu: {bl.ban_votes_count}</span>
                   <span class="vote-stat forgive">Af Oyu: {bl.forgive_votes_count}</span>
-                  <span class="vote-stat total">Toplam Hakem: {bl.total_referees_count} (Gereken Salt Çoğunluk: {Math.floor(bl.total_referees_count / 2) + 1})</span>
+                  <span class="vote-stat total">Jüri: {bl.total_referees_count} Uzman (Erken Kapanma Eşiği: {bl.vote_threshold || Math.floor(bl.total_referees_count / 2) + 1} Oy)</span>
                 </div>
                 <div class="progress-track">
                   <div
@@ -505,7 +567,7 @@
                 </div>
               </div>
 
-              <!-- Hakem Oy Verme Alanı -->
+              <!-- Uzman Oy Verme Alanı -->
               <div class="voting-action-box">
                 {#if bl.current_user_vote}
                   <div class="my-vote-indicator">
@@ -551,24 +613,41 @@
   {/if}
 </div>
 
-<!-- Modal: Görsel Büyütme -->
-{#if previewImage}
+<!-- Modal: Görsel / Video Büyütme -->
+{#if previewMedia}
   <div
     class="modal-backdrop"
     role="dialog"
     aria-modal="true"
     tabindex="-1"
-    on:click={() => (previewImage = null)}
-    on:keydown={(e) => e.key === 'Escape' && (previewImage = null)}
+    on:click={() => (previewMedia = null)}
+    on:keydown={(e) => e.key === 'Escape' && (previewMedia = null)}
   >
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <div class="modal-content" on:click|stopPropagation>
       <div class="modal-bar">
-        <span>GÖRSEL ÖN İZLEME</span>
-        <button class="modal-close" on:click={() => (previewImage = null)}>KAPAT</button>
+        <span>
+          {previewMedia.mediaType === 'video' ? 'VİDEO ÖN İZLEME' : 'GÖRSEL ÖN İZLEME'}
+          {#if previewMedia.label}
+            — {previewMedia.label}
+          {/if}
+        </span>
+        <button class="modal-close" on:click={() => (previewMedia = null)}>KAPAT</button>
       </div>
-      <img src={previewImage} alt="Fotoğraf Detayı" class="modal-img" />
+      {#if previewMedia.mediaType === 'video'}
+        <video
+          src={previewMedia.url}
+          controls
+          autoplay
+          loop
+          muted
+          playsinline
+          class="modal-video"
+        ></video>
+      {:else}
+        <img src={previewMedia.url} alt="Fotoğraf Detayı" class="modal-img" />
+      {/if}
     </div>
   </div>
 {/if}
@@ -1524,5 +1603,67 @@
     font-weight: 700;
     border-radius: 2px;
     cursor: pointer;
+  }
+
+  .ref-video-box {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    background: #0f172a;
+    border-radius: 6px;
+    overflow: hidden;
+  }
+
+  .review-video {
+    width: 100%;
+    max-height: 460px;
+    background: #0f172a;
+    display: block;
+  }
+
+  .ref-video-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 12px;
+    background: #1e293b;
+    color: #f8fafc;
+  }
+
+  .ref-video-badge {
+    font-size: 12px;
+    font-weight: 700;
+    color: #93c5fd;
+  }
+
+  .ref-speed-group {
+    display: flex;
+    gap: 6px;
+  }
+
+  .ref-speed-btn {
+    border: 1px solid #475569;
+    background: #0f172a;
+    color: #e2e8f0;
+    padding: 4px 10px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .ref-speed-btn.active {
+    background: #2563eb;
+    border-color: #3b82f6;
+    color: #ffffff;
+  }
+
+  .modal-video {
+    max-width: 100%;
+    max-height: 75vh;
+    background: #0f172a;
+    display: block;
   }
 </style>

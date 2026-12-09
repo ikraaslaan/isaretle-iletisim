@@ -63,7 +63,7 @@
         <span class="kpi-label">KALICI ARŞİV & YENİ ONAYLI</span>
         <strong class="kpi-value">{data.archived_submissions || 0} Arşivde</strong>
         <span class="kpi-sub">
-          <b class="ok">+{data.incoming_approved_submissions || 0} Kayıt Bekleyen Onaylı</b> · {data.pending_submissions} Hakemde
+          <b class="ok">+{data.incoming_approved_submissions || 0} Kayıt Bekleyen Onaylı</b> · {data.pending_submissions} Uzmanda
         </span>
       </div>
 
@@ -84,7 +84,7 @@
       </div>
 
       <div class="kpi-card">
-        <span class="kpi-label">HAKEM & ZİMMET DURUMU</span>
+        <span class="kpi-label">UZMAN & ZİMMET DURUMU</span>
         <strong class="kpi-value">{data.active_referees} / {data.total_referees}</strong>
         <span class="kpi-sub">
           {data.locked_batches_count} Aktif Zimmet · <b class={data.overdue_batches_count > 0 ? 'bad' : 'ok'}>{data.overdue_batches_count} Gecikmiş (72s+)</b>
@@ -101,7 +101,7 @@
 
       <div class="kpi-card">
         <span class="kpi-label">DİNAMİK JÜRİ MOTORU</span>
-        <strong class="kpi-value">{data.settings?.jury_size || 3} Hakem</strong>
+        <strong class="kpi-value">{data.settings?.jury_size || 3} Uzman</strong>
         <span class="kpi-sub">
           Erken Kapanma Eşiği: <b>{data.settings?.vote_threshold || 2} Oy</b>
         </span>
@@ -124,7 +124,7 @@
           {#each data.overdue_batches as b}
             <div class="overdue-item">
               <span><b>Katılımcı:</b> {b.contributor_name} ({b.pending_count} fotoğraf)</span>
-              <span><b>Hakem:</b> {b.referee_name}</span>
+              <span><b>Uzman:</b> {b.referee_name}</span>
               <span class="hours-badge">{b.locked_hours} saattir kilitli</span>
               <button class="btn-small" on:click={() => handleUnlockSingle(b.contributor_id)}>Kilidi Çöz</button>
             </div>
@@ -158,7 +158,7 @@
                     {#if item.incoming_approved_count > 0}
                       <small class="inc-highlight">(+{item.incoming_approved_count} Yeni Onaylı)</small>
                     {:else}
-                      <small>({item.pending_count} hakemde)</small>
+                      <small>({item.pending_count} uzmanda)</small>
                     {/if}
                   </span>
                 </div>
