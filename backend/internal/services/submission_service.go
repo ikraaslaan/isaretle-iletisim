@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"log"
 	"mime/multipart"
-	"os"
 	"strings"
+	"time"
 
 	"isaretle-iletisim/backend/internal/models"
 	"isaretle-iletisim/backend/internal/repository"
@@ -18,26 +18,28 @@ import (
 type AIQueueJob struct {
 	SubmissionID string
 	SignLabel    string
-	LocalPath    string
+	MediaType    string
+	MediaRef     string   // Fotoğraf veya video kapak görseli referansı (/uploads/... veya r2://...)
 	ImageURL     string
+	FrameBytes   [][]byte // Video analizinde bellekteki 3 örnek kare (disk çöpü oluşturmaz)
 }
 
 // SubmissionService fotoğraf yükleme iş kurallarını ve arka plan yapay zeka kuyruğunu yönetir
 type SubmissionService struct {
 	repo        *repository.SubmissionRepository
 	batchRepo   *repository.BatchRepository
-	storage     *storage.FileStorage
+	storage     storage.MediaStorage
 	aiService   *AIService
 	dictService *DictionaryService
 	aiQueue     chan AIQueueJob
 }
 
 // NewSubmissionService yeni bir SubmissionService örneği oluşturur ve arka plan işçisini başlatır
-func NewSubmissionService(repo *repository.SubmissionRepository, batchRepo *repository.BatchRepository, storage *storage.FileStorage, aiService *AIService, dictService *DictionaryService) *SubmissionService {
+func NewSubmissionService(repo *repository.SubmissionRepository, batchRepo *repository.BatchRepository, mediaStorage storage.MediaStorage, aiService *AIService, dictService *DictionaryService) *SubmissionService {
 	s := &SubmissionService{
 		repo:        repo,
 		batchRepo:   batchRepo,
-		storage:     storage,
+		storage:     mediaStorage,
 		aiService:   aiService,
 		dictService: dictService,
 		aiQueue:     make(chan AIQueueJob, 100),
@@ -47,29 +49,48 @@ func NewSubmissionService(repo *repository.SubmissionRepository, batchRepo *repo
 	return s
 }
 
-// startAIWorker arka planda kuyruktaki fotoğrafları LLM ile sırayla inceler
+// startAIWorker arka planda kuyruktaki fotoğraf ve videoları LLM ile sırayla inceler
 func (s *SubmissionService) startAIWorker() {
 	for job := range s.aiQueue {
-		log.Printf("[AI] Analiz başladı: ID=%s İşaret=%s", job.SubmissionID, job.SignLabel)
-
-		// Dosyayı oku - önce local path dene, yoksa URL'den oku
-		var imgBytes []byte
-		var err error
-		if job.LocalPath != "" {
-			imgBytes, err = os.ReadFile(job.LocalPath)
-		}
-		if err != nil || len(imgBytes) == 0 {
-			log.Printf("[AI] Görsel okunamadı (%s): %v", job.LocalPath, err)
-			// AI sonucu olmadan draft olarak bırak, kullanıcı görebilir
-			continue
-		}
+		log.Printf("[AI] Analiz başladı: ID=%s Tür=%s İşaret=%s", job.SubmissionID, job.MediaType, job.SignLabel)
 
 		if s.aiService == nil {
 			log.Println("[AI] AIService yapılandırılmamış")
 			continue
 		}
 
-		result, err := s.aiService.ValidateSignPhoto(context.Background(), job.SignLabel, imgBytes)
+		readCtx, cancelRead := context.WithTimeout(context.Background(), 30*time.Second)
+		var result *models.AIValidationResult
+		var err error
+
+		if job.MediaType == models.MediaTypeVideo {
+			frames := job.FrameBytes
+			// İstemci 3 kare yollamadıysa kapak görselinden yedek kare oku (yerel disk veya R2)
+			if len(frames) == 0 && job.MediaRef != "" {
+				if thumbBytes, readErr := s.storage.ReadBytes(readCtx, job.MediaRef); readErr == nil && len(thumbBytes) > 0 {
+					frames = [][]byte{thumbBytes}
+				}
+			}
+			cancelRead()
+			if len(frames) == 0 {
+				log.Printf("[AI] Video analiz kareleri bulunamadı (%s)", job.SubmissionID)
+				continue
+			}
+			result, err = s.aiService.ValidateSignVideo(context.Background(), job.SignLabel, frames)
+		} else {
+			// Fotoğraf analiz akışı (yerel disk veya R2'den oku)
+			var imgBytes []byte
+			if job.MediaRef != "" {
+				imgBytes, err = s.storage.ReadBytes(readCtx, job.MediaRef)
+			}
+			cancelRead()
+			if err != nil || len(imgBytes) == 0 {
+				log.Printf("[AI] Görsel okunamadı (%s): %v", job.MediaRef, err)
+				continue
+			}
+			result, err = s.aiService.ValidateSignPhoto(context.Background(), job.SignLabel, imgBytes)
+		}
+
 		if err != nil {
 			log.Printf("[AI] Analiz hatası (%s): %v", job.SubmissionID, err)
 			result = &models.AIValidationResult{
@@ -83,47 +104,57 @@ func (s *SubmissionService) startAIWorker() {
 		if err := s.repo.UpdateAIValidationResult(context.Background(), job.SubmissionID, result); err != nil {
 			log.Printf("[AI] DB güncelleme hatası (%s): %v", job.SubmissionID, err)
 		} else {
-			log.Printf("[AI] Tamamlandı: ID=%s Skor=%d Geçti=%v", job.SubmissionID, result.Confidence, result.Passed)
+			log.Printf("[AI] Tamamlandı: ID=%s Tür=%s Skor=%d Geçti=%v", job.SubmissionID, job.MediaType, result.Confidence, result.Passed)
 		}
 	}
 }
 
 const MaxPhotosPerBatch = 12
 
-// UploadPhoto kullanıcının fotoğrafını taslak pakete kaydeder - hakeme göndermez
-func (s *SubmissionService) UploadPhoto(ctx context.Context, userID, signLabel, dominantHand string, file multipart.File, header *multipart.FileHeader, _ *models.AIValidationResult) (*models.Submission, error) {
+// validateAndPrepareBatch etiket, kota ve aktif taslak paket kontrollerini ortak yürütür
+func (s *SubmissionService) validateAndPrepareBatch(ctx context.Context, userID, signLabel string) (string, *models.SubmissionBatch, error) {
 	rawLabel := strings.TrimSpace(signLabel)
 	if rawLabel == "" {
-		return nil, errors.New("lütfen yaptığınız işaretin etiketini sözlük listesinden seçiniz")
+		return "", nil, errors.New("lütfen yaptığınız işaretin etiketini sözlük listesinden seçiniz")
 	}
 
 	label, valid := s.dictService.ValidateLabel(rawLabel)
 	if !valid {
-		return nil, errors.New("seçilen işaret etiketi sözlük listesinde bulunamadı. Lütfen listeden geçerli bir kelime seçiniz")
+		return "", nil, errors.New("seçilen işaret etiketi sözlük listesinde bulunamadı. Lütfen listeden geçerli bir kelime seçiniz")
 	}
 
 	// Kelime yönetici tarafından pasife alınmış mı veya kotası dolmuş mu kontrol et
 	if err := s.repo.CheckSignLabelAvailability(ctx, label); err != nil {
-		return nil, err
-	}
-
-	if file == nil || header == nil {
-		return nil, errors.New("lütfen yüklenecek bir fotoğraf seçiniz")
+		return "", nil, err
 	}
 
 	// Mevcut taslak paketi getir veya yeni oluştur
 	batch, err := s.batchRepo.GetOrCreateDraftBatch(ctx, userID, MaxPhotosPerBatch)
 	if err != nil {
-		return nil, fmt.Errorf("paket oluşturulamadı: %w", err)
+		return "", nil, fmt.Errorf("paket oluşturulamadı: %w", err)
 	}
 
 	// Paket dolu mu kontrol et
 	if batch.PhotoCount >= batch.MaxPhotos {
-		return nil, fmt.Errorf("mevcut paket kotası doldu (%d/%d). Yeni paket ancak hakem mevcut paketteki fotoğrafların tamamını değerlendirdikten sonra açılacaktır", batch.PhotoCount, batch.MaxPhotos)
+		return "", nil, fmt.Errorf("mevcut paket kotası doldu (%d/%d). Yeni paket ancak uzman mevcut paketteki kayıtların tamamını değerlendirdikten sonra açılacaktır", batch.PhotoCount, batch.MaxPhotos)
 	}
 
-	// Fotoğrafı kaydet
-	imageURL, err := s.storage.SaveImage(file, header)
+	return label, batch, nil
+}
+
+// UploadPhoto kullanıcının fotoğrafını taslak pakete kaydeder - uzmana göndermez
+func (s *SubmissionService) UploadPhoto(ctx context.Context, userID, signLabel, dominantHand string, file multipart.File, header *multipart.FileHeader, _ *models.AIValidationResult) (*models.Submission, error) {
+	if file == nil || header == nil {
+		return nil, errors.New("lütfen yüklenecek bir fotoğraf seçiniz")
+	}
+
+	label, batch, err := s.validateAndPrepareBatch(ctx, userID, signLabel)
+	if err != nil {
+		return nil, err
+	}
+
+	// Fotoğrafı kaydet (yerel disk veya Cloudflare R2)
+	imageURL, err := s.storage.SaveImage(ctx, file, header)
 	if err != nil {
 		return nil, err
 	}
@@ -133,36 +164,123 @@ func (s *SubmissionService) UploadPhoto(ctx context.Context, userID, signLabel, 
 		hand = "right"
 	}
 
-	// Veritabanı kaydı oluştur - status: draft (henüz hakeme gitmez)
+	// Veritabanı kaydı oluştur - status: draft (henüz uzmana gitmez)
 	sub := models.Submission{
 		UserID:       userID,
 		SignLabel:    label,
 		DominantHand: hand,
+		MediaType:    models.MediaTypeImage,
 		ImageURL:     imageURL,
 		Status:       models.StatusDraft,
 	}
 
 	// batch_id ile kaydet
 	if err := s.repo.CreateSubmissionInBatch(ctx, &sub, batch.ID); err != nil {
+		_ = s.storage.DeleteMedia(ctx, imageURL)
 		return nil, err
 	}
 
-	// Paket fotoğraf sayısını güncelle
+	// Paket kayıt sayısını güncelle
 	_ = s.batchRepo.UpdateBatchPhotoCount(ctx, batch.ID)
 
 	// AI analizini arka planda kuyruğa al
 	if s.aiService != nil {
-		localPath := s.storage.GetLocalPath(imageURL)
 		select {
 		case s.aiQueue <- AIQueueJob{
 			SubmissionID: sub.ID,
 			SignLabel:    sub.SignLabel,
-			LocalPath:    localPath,
+			MediaType:    models.MediaTypeImage,
+			MediaRef:     imageURL,
 			ImageURL:     imageURL,
 		}:
 			log.Printf("[AI] Kuyruğa alındı: ID=%s (%s)", sub.ID, sub.SignLabel)
 		default:
 			log.Printf("[AI] Kuyruk dolu, analize alınamadı: ID=%s", sub.ID)
+		}
+	}
+
+	return &sub, nil
+}
+
+// UploadVideo kullanıcının çektiği/kırptığı videoyu taslak pakete kaydeder ve 3 örnek kareyi AI kuyruğuna alır
+func (s *SubmissionService) UploadVideo(ctx context.Context, userID, signLabel, dominantHand string, durationMs int, videoFile multipart.File, videoHeader *multipart.FileHeader, thumbFile multipart.File, thumbHeader *multipart.FileHeader, aiFrames [][]byte) (*models.Submission, error) {
+	if videoFile == nil || videoHeader == nil {
+		return nil, errors.New("lütfen yüklenecek bir video kaydediniz")
+	}
+
+	if durationMs < 0 {
+		durationMs = 0
+	}
+	if durationMs > 15000 {
+		return nil, errors.New("video süresi izin verilen sınırı aşıyor")
+	}
+
+	label, batch, err := s.validateAndPrepareBatch(ctx, userID, signLabel)
+	if err != nil {
+		return nil, err
+	}
+
+	// Videoyu kaydet (+ sunucuda FFmpeg varsa yeniden kodla ve gerçek süreyi ölç)
+	videoURL, probedDurationMs, err := s.storage.SaveVideo(ctx, videoFile, videoHeader)
+	if err != nil {
+		return nil, err
+	}
+	if probedDurationMs > 0 {
+		durationMs = probedDurationMs
+	}
+
+	// Kapak görseli geldiyse kaydet
+	var thumbURL *string
+	if thumbFile != nil && thumbHeader != nil {
+		if savedThumb, err := s.storage.SaveThumbnail(ctx, thumbFile, thumbHeader); err == nil {
+			thumbURL = &savedThumb
+		}
+	}
+
+	hand := strings.TrimSpace(dominantHand)
+	if hand != "left" && hand != "both" {
+		hand = "right"
+	}
+
+	sub := models.Submission{
+		UserID:       userID,
+		SignLabel:    label,
+		DominantHand: hand,
+		MediaType:    models.MediaTypeVideo,
+		ImageURL:     videoURL,
+		ThumbnailURL: thumbURL,
+		DurationMs:   durationMs,
+		Status:       models.StatusDraft,
+	}
+
+	if err := s.repo.CreateSubmissionInBatch(ctx, &sub, batch.ID); err != nil {
+		_ = s.storage.DeleteMedia(ctx, videoURL)
+		if thumbURL != nil {
+			_ = s.storage.DeleteMedia(ctx, *thumbURL)
+		}
+		return nil, err
+	}
+
+	_ = s.batchRepo.UpdateBatchPhotoCount(ctx, batch.ID)
+
+	// 3 örnek kare ile video ön kalite kontrolünü arka planda kuyruğa al
+	if s.aiService != nil {
+		thumbRef := ""
+		if thumbURL != nil && *thumbURL != "" {
+			thumbRef = *thumbURL
+		}
+		select {
+		case s.aiQueue <- AIQueueJob{
+			SubmissionID: sub.ID,
+			SignLabel:    sub.SignLabel,
+			MediaType:    models.MediaTypeVideo,
+			MediaRef:     thumbRef,
+			ImageURL:     videoURL,
+			FrameBytes:   aiFrames,
+		}:
+			log.Printf("[AI] Video kuyruğa alındı: ID=%s (%s, %d kare)", sub.ID, sub.SignLabel, len(aiFrames))
+		default:
+			log.Printf("[AI] Kuyruk dolu, video analize alınamadı: ID=%s", sub.ID)
 		}
 	}
 
@@ -179,7 +297,7 @@ func (s *SubmissionService) GetCurrentBatch(ctx context.Context, userID string) 
 	return s.batchRepo.GetBatchWithSubmissions(ctx, userID)
 }
 
-// SubmitBatch kullanıcının taslak paketini hakeme gönderir
+// SubmitBatch kullanıcının taslak paketini uzmana gönderir
 func (s *SubmissionService) SubmitBatch(ctx context.Context, batchID, userID string) error {
 	return s.batchRepo.SubmitBatch(ctx, batchID, userID)
 }
@@ -209,10 +327,13 @@ func (s *SubmissionService) DeleteSubmission(ctx context.Context, id, userID str
 		return errors.New("bu gönderiyi silme yetkiniz yok")
 	}
 	if sub.Status == models.StatusApproved {
-		return errors.New("onaylanmış fotoğraflar veri setinden silinemez")
+		return errors.New("onaylanmış kayıtlar veri setinden silinemez")
 	}
 	if sub.Status == models.StatusPending {
-		return errors.New("paketi hakeme gönderdikten sonra fotoğraf silinemez. Paket inceleme aşamasındadır")
+		return errors.New("paketi uzmana gönderdikten sonra kayıt silinemez. Paket inceleme aşamasındadır")
+	}
+	if sub.Status != models.StatusDraft && sub.Status != models.StatusAIPending {
+		return errors.New("yalnızca taslak aşamasındaki kayıtlar silinebilir")
 	}
 
 	if err := s.repo.DeleteSubmission(ctx, id); err != nil {
@@ -224,7 +345,10 @@ func (s *SubmissionService) DeleteSubmission(ctx context.Context, id, userID str
 		_ = s.batchRepo.UpdateBatchPhotoCount(ctx, *sub.BatchID)
 	}
 
-	_ = s.storage.DeleteImage(sub.ImageURL)
+	_ = s.storage.DeleteMedia(ctx, sub.ImageURL)
+	if sub.ThumbnailURL != nil && *sub.ThumbnailURL != "" {
+		_ = s.storage.DeleteMedia(ctx, *sub.ThumbnailURL)
+	}
 	return nil
 }
 

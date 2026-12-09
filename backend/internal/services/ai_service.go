@@ -66,10 +66,11 @@ func (s *AIService) ValidateSignPhoto(ctx context.Context, signLabel string, ima
 	if label == "" {
 		label = "Belirtilmemiş"
 	}
+	_ = label
 
 	base64Img := base64.StdEncoding.EncodeToString(imageBytes)
 
-	prompt := fmt.Sprintf(`Sen görsel kalite, el tespiti ve jest analizi odaklı bir ön denetçisisin.
+	prompt := `Sen görsel kalite, el tespiti ve jest analizi odaklı bir ön denetçisisin.
 
 Bu görsel, kullanıcının işaret dili yaparken el bölgesinden kırpılmış odak karesidir.
 Görseli spesifik bir kelime anlamından BAĞIMSIZ olarak, yalnızca el yapısı ve teknik kalite açısından incele:
@@ -83,16 +84,59 @@ YALNIZCA şu JSON şemasında yanıt ver:
   "is_hand_detected": <true veya false>,
   "is_plausible_sign": <true veya false (bir işaret dili jesti olma potansiyeli var mı)>,
   "quality_score": <0 ile 100 arasında teknik kalite puanı>,
-  "is_usable": <true veya false (veri setine ve hakem onayına girmeye uygun mu)>,
+  "is_usable": <true veya false (veri setine ve uzman onayına girmeye uygun mu)>,
   "reasoning": "<Türkçe 1-2 cümlelik kısa değerlendirme>",
   "issues": "<Varsa kusurlar: bulanık, karanlık, el kesilmiş, işaret dili duruşu değil vb. (yoksa 'yok')>"
-}`)
+}`
 
+	return s.callOllamaVision(ctx, prompt, []string{base64Img})
+}
+
+// ValidateSignVideo videodan çıkarılan 3 örnek kareyi (baş, orta, son) tek istekte Ollama modeline gönderir
+func (s *AIService) ValidateSignVideo(ctx context.Context, signLabel string, frames [][]byte) (*models.AIValidationResult, error) {
+	if len(frames) == 0 {
+		return nil, errors.New("incelenecek video kareleri boş")
+	}
+
+	encodedFrames := make([]string, 0, len(frames))
+	for _, f := range frames {
+		if len(f) > 0 {
+			encodedFrames = append(encodedFrames, base64.StdEncoding.EncodeToString(f))
+		}
+	}
+	if len(encodedFrames) == 0 {
+		return nil, errors.New("geçerli video karesi bulunamadı")
+	}
+
+	prompt := fmt.Sprintf(`Sen işaret dili veri seti için görsel kalite, el/kişi tespiti ve jest analizi odaklı bir ön denetçisisin.
+
+Sana kısa bir Türk İşaret Dili videosunun sırasıyla başlangıç, orta ve bitiş anlarından alınmış %d örnek kare verilmektedir.
+Hareketli işaretlerde kişinin gövdesi ve yüzü de kadrajda olabilir; bunu kusur sayma.
+Kareleri spesifik kelime anlamından BAĞIMSIZ olarak şu açılardan incele:
+
+1. Karelerde bir kişi ve elleri/kolları belirgin şekilde görünüyor mu?
+2. Kareler genel olarak bir işaret dili hareketi/jesti yapıldığına uygun mu (yoksa boş oda, duvar, ilgisiz nesne veya tamamen alakasız bir görüntü mü)?
+3. Video karelerinde aşırı karanlık, aşırı bulanıklık veya ellerin tamamen kadraj dışında kalması gibi ciddi bir teknik kusur var mı? (Hareket kaynaklı hafif bulanıklık normaldir, aşırı cezalandırma.)
+
+YALNIZCA şu JSON şemasında yanıt ver:
+{
+  "is_hand_detected": <true veya false>,
+  "is_plausible_sign": <true veya false (işaret dili hareketi olma potansiyeli var mı)>,
+  "quality_score": <0 ile 100 arasında teknik kalite puanı>,
+  "is_usable": <true veya false (veri setine ve uzman onayına girmeye uygun mu)>,
+  "reasoning": "<Türkçe 1-2 cümlelik kısa değerlendirme>",
+  "issues": "<Varsa ciddi kusurlar: karanlık, el görünmüyor, alakasız görüntü, aşırı bulanık vb. (yoksa 'yok')>"
+}`, len(encodedFrames))
+
+	return s.callOllamaVision(ctx, prompt, encodedFrames)
+}
+
+func (s *AIService) callOllamaVision(ctx context.Context, prompt string, base64Images []string) (*models.AIValidationResult, error) {
 	thinkVal := false
 	reqBody := ollamaGenerateRequest{
 		Model:  s.modelName,
 		Prompt: prompt,
-		Images: []string{base64Img},
+		Images: base64Images,
 		Format: "json",
 		Stream: false,
 		Think:  &thinkVal,
@@ -115,7 +159,7 @@ YALNIZCA şu JSON şemasında yanıt ver:
 
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("yerel Ollama servisine erişilemedi (http://localhost:11434): %w", err)
+		return nil, fmt.Errorf("yerel Ollama servisine erişilemedi (%s): %w", s.baseURL, err)
 	}
 	defer resp.Body.Close()
 
@@ -168,8 +212,8 @@ YALNIZCA şu JSON şemasında yanıt ver:
 		parsed.QualityScore = 100
 	}
 
-	// %70 ve üzeri teknik kalite puanı yeterli kabul edilir
-	passed := parsed.QualityScore >= 70
+	// %70 ve üzeri teknik kalite puanı, el tespiti ve kullanılabilirlik birlikte sağlanmalıdır
+	passed := parsed.QualityScore >= 70 && parsed.IsHandDetected && parsed.IsUsable
 
 	details := ""
 	if strings.TrimSpace(parsed.Issues) != "" && strings.ToLower(strings.TrimSpace(parsed.Issues)) != "yok" {

@@ -141,11 +141,11 @@ func (s *AdminService) UpdateWordSetting(ctx context.Context, req models.UpdateS
 	if err != nil {
 		return nil, err
 	}
-	item.ProgressPct = math.Min(100, math.Round((float64(item.ApprovedCount)*1000.0)/float64(item.TargetQuota))/10.0)
+	item.ProgressPct = math.Min(100, math.Round((float64(item.ArchivedCount)*1000.0)/float64(item.TargetQuota))/10.0)
 	return item, nil
 }
 
-// CreateReferee yönetici tarafından yeni bir hakem hesabı oluşturur
+// CreateReferee yönetici tarafından yeni bir uzman hesabı oluşturur
 func (s *AdminService) CreateReferee(ctx context.Context, req models.CreateRefereeRequest) (*models.RefereeResponse, error) {
 	email := strings.ToLower(strings.TrimSpace(req.Email))
 	fullName := strings.TrimSpace(req.FullName)
@@ -195,12 +195,12 @@ func (s *AdminService) CreateReferee(ctx context.Context, req models.CreateRefer
 	}, nil
 }
 
-// ListReferees sistemde kayıtlı tüm hakemleri performans, bias ve zimmet bilgileriyle listeler
+// ListReferees sistemde kayıtlı tüm uzmanları performans, bias ve zimmet bilgileriyle listeler
 func (s *AdminService) ListReferees(ctx context.Context) ([]models.RefereePerformanceItem, error) {
 	return s.adminRepo.GetRefereesWithPerformance(ctx)
 }
 
-// UpdateRefereeStatus hakem yetkisini dondurur veya aktifleştirir
+// UpdateRefereeStatus uzman yetkisini dondurur veya aktifleştirir
 func (s *AdminService) UpdateRefereeStatus(ctx context.Context, refereeID string, isActive bool) error {
 	return s.adminRepo.UpdateRefereeStatus(ctx, refereeID, isActive)
 }
@@ -237,7 +237,7 @@ func (s *AdminService) GetDataPool(ctx context.Context, signLabel, filterMode, d
 	return s.adminRepo.GetDataPool(ctx, signLabel, filterMode, dominantHand, refereeID, limit)
 }
 
-// ArchiveSignPackage 5. Sekmede hakemin onayladığı yeni gelen fotoğrafları kalıcı arşive kaydeder
+// ArchiveSignPackage 5. Sekmede uzmanın onayladığı yeni gelen fotoğrafları kalıcı arşive kaydeder
 func (s *AdminService) ArchiveSignPackage(ctx context.Context, signLabel string) (int64, error) {
 	return s.adminRepo.ArchiveSignPackage(ctx, signLabel)
 }

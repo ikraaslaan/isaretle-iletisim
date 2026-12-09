@@ -9,7 +9,7 @@ import (
 	"isaretle-iletisim/backend/internal/repository"
 )
 
-// RefereeService hakem değerlendirme iş kurallarını yönetir
+// RefereeService uzman değerlendirme iş kurallarını yönetir
 type RefereeService struct {
 	repo *repository.RefereeRepository
 }
@@ -24,7 +24,7 @@ func (s *RefereeService) GetPendingBatches(ctx context.Context, refereeID string
 	return s.repo.GetPendingContributorBatches(ctx, refereeID)
 }
 
-// ClaimBatch bir kullanıcının fotoğraflarını incelemek üzere hakeme rezerve eder
+// ClaimBatch bir kullanıcının fotoğraflarını incelemek üzere uzmana rezerve eder
 func (s *RefereeService) ClaimBatch(ctx context.Context, contributorID, refereeID string) error {
 	if strings.TrimSpace(contributorID) == "" {
 		return errors.New("geçersiz kullanıcı ID")
@@ -32,14 +32,14 @@ func (s *RefereeService) ClaimBatch(ctx context.Context, contributorID, refereeI
 	return s.repo.ClaimContributorBatch(ctx, contributorID, refereeID)
 }
 
-// ReleaseBatch hakemin incelediği kullanıcının kilidini kaldırıp havuza geri bırakmasını sağlar
+// ReleaseBatch uzmanın incelediği kullanıcının kilidini kaldırıp havuza geri bırakmasını sağlar
 func (s *RefereeService) ReleaseBatch(ctx context.Context, contributorID, refereeID string) error {
 	return s.repo.ReleaseContributorBatch(ctx, contributorID, refereeID)
 }
 
-// GetBatchSubmissions hakemin incelediği kullanıcının detayını ve bekleyen fotoğraflarını getirir
-func (s *RefereeService) GetBatchSubmissions(ctx context.Context, contributorID string) (*models.User, []models.Submission, error) {
-	return s.repo.GetContributorSubmissionsForReview(ctx, contributorID)
+// GetBatchSubmissions uzmanın incelediği kullanıcının detayını ve bekleyen fotoğraflarını getirir
+func (s *RefereeService) GetBatchSubmissions(ctx context.Context, contributorID, requestingRefereeID string) (*models.User, []models.Submission, error) {
+	return s.repo.GetContributorSubmissionsForReview(ctx, contributorID, requestingRefereeID)
 }
 
 // ReviewSubmission fotoğrafa karar verir (+0.25 Onay, 0 Red, -10 Alakasız)
@@ -51,7 +51,7 @@ func (s *RefereeService) ReviewSubmission(ctx context.Context, submissionID, ref
 	return s.repo.ReviewSubmission(ctx, submissionID, refereeID, dec, strings.TrimSpace(note))
 }
 
-// FlagUserAsSpam hakemin bir kullanıcıyı doğrudan spama sevk etmesini sağlar
+// FlagUserAsSpam uzmanın bir kullanıcıyı doğrudan spama sevk etmesini sağlar
 func (s *RefereeService) FlagUserAsSpam(ctx context.Context, contributorID, refereeID, reason string) error {
 	r := strings.TrimSpace(reason)
 	if r == "" {
@@ -65,7 +65,7 @@ func (s *RefereeService) GetBlacklistedUsers(ctx context.Context, refereeID stri
 	return s.repo.GetBlacklistedUsers(ctx, refereeID)
 }
 
-// VoteBlacklist hakemin kara listedeki bir kullanıcı için oy kullanmasını sağlar
+// VoteBlacklist uzmanın kara listedeki bir kullanıcı için oy kullanmasını sağlar
 func (s *RefereeService) VoteBlacklist(ctx context.Context, contributorID, refereeID, vote, reason string) error {
 	v := strings.ToLower(strings.TrimSpace(vote))
 	if v != "ban" && v != "forgive" {

@@ -40,6 +40,9 @@ func (s *AuthService) Register(ctx context.Context, req models.RegisterRequest) 
 	if len(req.Password) < 6 {
 		return nil, errors.New("şifre en az 6 karakter olmalıdır")
 	}
+	if !req.KVKKAccepted {
+		return nil, errors.New("kayıt olabilmek için KVKK Aydınlatma Metni ve Açık Rıza onayını kabul etmelisiniz")
+	}
 
 	// Mükerrer e-posta kontrolü
 	exists, err := s.userRepo.EmailExists(ctx, email)
@@ -105,14 +108,14 @@ func (s *AuthService) Login(ctx context.Context, req models.LoginRequest) (*mode
 		return nil, errors.New("e-posta veya şifre hatalı")
 	}
 
+	// Önce şifre kontrolü (hesap ban/askı durumunun yetkisiz kişilere sızdırılmasını önler)
+	if !security.CheckPassword(req.Password, user.PasswordHash) {
+		return nil, errors.New("e-posta veya şifre hatalı")
+	}
+
 	// Hesap aktiflik ve kara liste kontrolü
 	if !user.IsActive || user.BlacklistStatus == "banned" {
 		return nil, errors.New("kullanıcı hesabı askıya alınmış veya engellenmiştir")
-	}
-
-	// Şifre kontrolü
-	if !security.CheckPassword(req.Password, user.PasswordHash) {
-		return nil, errors.New("e-posta veya şifre hatalı")
 	}
 
 	// Kullanıcının kendi gerçek rolüyle (admin, referee veya contributor) JWT üret
