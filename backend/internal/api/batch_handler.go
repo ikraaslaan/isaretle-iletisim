@@ -6,16 +6,19 @@ import (
 
 	"isaretle-iletisim/backend/internal/models"
 	"isaretle-iletisim/backend/internal/services"
+	"isaretle-iletisim/backend/internal/storage"
 )
 
 // BatchHandler kullanıcı paket işlemlerini yönetir
 type BatchHandler struct {
-	service *services.SubmissionService
+	service     *services.SubmissionService
+	storage     storage.MediaStorage
+	mediaSecret string
 }
 
 // NewBatchHandler yeni bir BatchHandler oluşturur
-func NewBatchHandler(service *services.SubmissionService) *BatchHandler {
-	return &BatchHandler{service: service}
+func NewBatchHandler(service *services.SubmissionService, mediaStorage storage.MediaStorage, mediaSecret string) *BatchHandler {
+	return &BatchHandler{service: service, storage: mediaStorage, mediaSecret: mediaSecret}
 }
 
 // GetCurrentBatch kullanıcının mevcut taslak paketini fotoğraflarıyla döner
@@ -36,11 +39,12 @@ func (h *BatchHandler) GetCurrentBatch(w http.ResponseWriter, r *http.Request) {
 	if result.Submissions == nil {
 		result.Submissions = []models.Submission{}
 	}
+	signSubmissionsMedia(result.Submissions, h.storage, h.mediaSecret)
 
 	writeJSON(w, http.StatusOK, result)
 }
 
-// SubmitBatch kullanıcının taslak paketini hakeme gönderir
+// SubmitBatch kullanıcının taslak paketini uzmana gönderir
 // POST /api/submissions/batch/submit
 func (h *BatchHandler) SubmitBatch(w http.ResponseWriter, r *http.Request) {
 	claims := GetUserClaimsFromContext(r.Context())
@@ -63,7 +67,7 @@ func (h *BatchHandler) SubmitBatch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]string{
-		"message": "Paket başarıyla hakeme gönderildi. Hakem inceleme sırasına alındı.",
+		"message": "Paket başarıyla uzmana gönderildi. Uzman inceleme sırasına alındı.",
 	})
 }
 
@@ -113,6 +117,7 @@ func (h *BatchHandler) GetBatchDetails(w http.ResponseWriter, r *http.Request) {
 	if result.Submissions == nil {
 		result.Submissions = []models.Submission{}
 	}
+	signSubmissionsMedia(result.Submissions, h.storage, h.mediaSecret)
 
 	writeJSON(w, http.StatusOK, result)
 }

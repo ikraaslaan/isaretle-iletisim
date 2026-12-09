@@ -6,16 +6,19 @@ import (
 
 	"isaretle-iletisim/backend/internal/models"
 	"isaretle-iletisim/backend/internal/services"
+	"isaretle-iletisim/backend/internal/storage"
 )
 
-// RefereeHandler hakem işlemleri HTTP uç noktalarını yönetir
+// RefereeHandler uzman işlemleri HTTP uç noktalarını yönetir
 type RefereeHandler struct {
-	service *services.RefereeService
+	service     *services.RefereeService
+	storage     storage.MediaStorage
+	mediaSecret string
 }
 
 // NewRefereeHandler yeni bir RefereeHandler oluşturur
-func NewRefereeHandler(service *services.RefereeService) *RefereeHandler {
-	return &RefereeHandler{service: service}
+func NewRefereeHandler(service *services.RefereeService, mediaStorage storage.MediaStorage, mediaSecret string) *RefereeHandler {
+	return &RefereeHandler{service: service, storage: mediaStorage, mediaSecret: mediaSecret}
 }
 
 // GetPendingBatches incelenmeyi bekleyen kullanıcı paketlerini listeler (GET /api/referee/batches)
@@ -39,7 +42,7 @@ func (h *RefereeHandler) GetPendingBatches(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, batches)
 }
 
-// ClaimBatch bir kullanıcının fotoğraflarını hakeme rezerve eder (POST /api/referee/batches/{userId}/claim)
+// ClaimBatch bir kullanıcının fotoğraflarını uzmana rezerve eder (POST /api/referee/batches/{userId}/claim)
 func (h *RefereeHandler) ClaimBatch(w http.ResponseWriter, r *http.Request) {
 	claims := GetUserClaimsFromContext(r.Context())
 	if claims == nil {
@@ -61,7 +64,7 @@ func (h *RefereeHandler) ClaimBatch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"message": "Kullanıcı fotoğrafları başarıyla size rezerve edildi."})
 }
 
-// ReleaseBatch hakemin kullanıcının kilidini kaldırıp havuza bırakmasıdır (POST /api/referee/batches/{userId}/release)
+// ReleaseBatch uzmanın kullanıcının kilidini kaldırıp havuza bırakmasıdır (POST /api/referee/batches/{userId}/release)
 func (h *RefereeHandler) ReleaseBatch(w http.ResponseWriter, r *http.Request) {
 	claims := GetUserClaimsFromContext(r.Context())
 	if claims == nil {
@@ -83,7 +86,7 @@ func (h *RefereeHandler) ReleaseBatch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"message": "Kullanıcı fotoğrafları havuza geri bırakıldı."})
 }
 
-// GetBatchSubmissions hakemin incelediği kullanıcının fotoğraflarını döner (GET /api/referee/batches/{userId}/submissions)
+// GetBatchSubmissions uzmanın incelediği kullanıcının fotoğraflarını döner (GET /api/referee/batches/{userId}/submissions)
 func (h *RefereeHandler) GetBatchSubmissions(w http.ResponseWriter, r *http.Request) {
 	claims := GetUserClaimsFromContext(r.Context())
 	if claims == nil {
@@ -97,7 +100,7 @@ func (h *RefereeHandler) GetBatchSubmissions(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	user, subs, err := h.service.GetBatchSubmissions(r.Context(), targetUserID)
+	user, subs, err := h.service.GetBatchSubmissions(r.Context(), targetUserID, claims.UserID)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -106,6 +109,7 @@ func (h *RefereeHandler) GetBatchSubmissions(w http.ResponseWriter, r *http.Requ
 	if subs == nil {
 		subs = []models.Submission{}
 	}
+	signSubmissionsMedia(subs, h.storage, h.mediaSecret)
 
 	resp := map[string]interface{}{
 		"user":        user,
@@ -115,7 +119,7 @@ func (h *RefereeHandler) GetBatchSubmissions(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// ReviewSubmission hakemin fotoğrafı onaylama/red/alakasız kararı vermesidir (POST /api/referee/submissions/{id}/review)
+// ReviewSubmission uzmanın fotoğrafı onaylama/red/alakasız kararı vermesidir (POST /api/referee/submissions/{id}/review)
 func (h *RefereeHandler) ReviewSubmission(w http.ResponseWriter, r *http.Request) {
 	claims := GetUserClaimsFromContext(r.Context())
 	if claims == nil {
@@ -141,6 +145,8 @@ func (h *RefereeHandler) ReviewSubmission(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	signSubmissionMedia(sub, h.storage, h.mediaSecret)
+
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"submission":           sub,
 		"new_reputation_score": newScore,
@@ -148,7 +154,7 @@ func (h *RefereeHandler) ReviewSubmission(w http.ResponseWriter, r *http.Request
 	})
 }
 
-// FlagUserAsSpam hakemin kullanıcıyı doğrudan spama sevk etmesidir (POST /api/referee/users/{userId}/spam)
+// FlagUserAsSpam uzmanın kullanıcıyı doğrudan spama sevk etmesidir (POST /api/referee/users/{userId}/spam)
 func (h *RefereeHandler) FlagUserAsSpam(w http.ResponseWriter, r *http.Request) {
 	claims := GetUserClaimsFromContext(r.Context())
 	if claims == nil {
@@ -195,11 +201,14 @@ func (h *RefereeHandler) GetBlacklistedUsers(w http.ResponseWriter, r *http.Requ
 	if list == nil {
 		list = []models.BlacklistUserResponse{}
 	}
+	for i := range list {
+		signSubmissionsMedia(list[i].Submissions, h.storage, h.mediaSecret)
+	}
 
 	writeJSON(w, http.StatusOK, list)
 }
 
-// VoteBlacklist hakemin kara listedeki bir kullanıcı için oy kullanmasıdır (POST /api/referee/blacklist/{userId}/vote)
+// VoteBlacklist uzmanın kara listedeki bir kullanıcı için oy kullanmasıdır (POST /api/referee/blacklist/{userId}/vote)
 func (h *RefereeHandler) VoteBlacklist(w http.ResponseWriter, r *http.Request) {
 	claims := GetUserClaimsFromContext(r.Context())
 	if claims == nil {

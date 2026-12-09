@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -28,7 +27,7 @@ func main() {
 	}
 
 	// 2. Veritabanı bağlantısını kur
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
 	log.Println("⏳ Supabase PostgreSQL bağlantısı kuruluyor...")
@@ -45,20 +44,49 @@ func main() {
 	}
 	log.Println("✅ Veritabanı tabloları (users) doğrulandı.")
 
-	// Sabit admin hesaplarını tohumla (seed)
-	if err := database.SeedAdmins(context.Background(), dbPool); err != nil {
-		log.Fatalf("❌ Admin tohumlama hatası: %v", err)
+	// Sabit admin hesaplarını yalnızca izin verilen ortamlarda tohumla (seed)
+	if cfg.SeedDefaultAdmins {
+		if err := database.SeedAdmins(context.Background(), dbPool); err != nil {
+			log.Fatalf("❌ Admin tohumlama hatası: %v", err)
+		}
 	}
 
 	// 4. Servisler ve Handler'lar
-	fileStorage, err := storage.NewFileStorage("./uploads")
+	videoProcessor := storage.NewVideoProcessor(cfg.FFmpegPath, cfg.FFprobePath)
+	if videoProcessor.Available() {
+		log.Println("✅ FFmpeg algılandı: videolar sunucuda yeniden kodlanıp metadata/ses temizliği uygulanacak.")
+	} else {
+		log.Println("ℹ️ FFmpeg bulunamadı: videolar magic bytes doğrulamasıyla kaydedilecek (sunucuda FFmpeg kurulunca otomatik aktif olur).")
+	}
+
+	localStorage, err := storage.NewFileStorageWithOptions(cfg.LocalStorageDir, cfg.JWTSecret, videoProcessor)
 	if err != nil {
-		log.Fatalf("❌ Dosya depolama hatası: %v", err)
+		log.Fatalf("❌ Yerel dosya depolama hatası: %v", err)
+	}
+
+	var activeStorage storage.MediaStorage = localStorage
+	if cfg.StorageDriver == "r2" {
+		r2Storage, r2Err := storage.NewR2Storage(storage.R2Config{
+			AccountID:       cfg.R2AccountID,
+			AccessKeyID:     cfg.R2AccessKeyID,
+			SecretAccessKey: cfg.R2SecretAccessKey,
+			BucketName:      cfg.R2BucketName,
+		}, videoProcessor, localStorage)
+		if r2Err != nil {
+			log.Fatalf("❌ Cloudflare R2 depolama hatası: %v", r2Err)
+		}
+		activeStorage = r2Storage
+		log.Printf("☁️ Cloudflare R2 Private Bucket depolama aktif (kova: %s)!", cfg.R2BucketName)
+	} else {
+		log.Printf("💾 Yerel imzalı medya depolama aktif (%s).", cfg.LocalStorageDir)
 	}
 
 	userRepo := repository.NewUserRepository(dbPool)
+	consentRepo := repository.NewConsentRepository(dbPool)
+	consentHandler := api.NewConsentHandler(consentRepo)
+	mediaHandler := api.NewMediaHandler(localStorage, activeStorage, consentRepo, cfg.JWTSecret)
 	authService := services.NewAuthService(userRepo, cfg.JWTSecret)
-	authHandler := api.NewAuthHandler(authService)
+	authHandler := api.NewAuthHandler(authService, consentRepo)
 
 	submissionRepo := repository.NewSubmissionRepository(dbPool)
 	batchRepo := repository.NewBatchRepository(dbPool)
@@ -71,22 +99,27 @@ func main() {
 
 	adminRepo := repository.NewAdminRepository(dbPool)
 	adminService := services.NewAdminService(userRepo, adminRepo, dictService)
-	adminHandler := api.NewAdminHandler(adminService)
+	adminHandler := api.NewAdminHandler(adminService, activeStorage, cfg.JWTSecret)
 
-	submissionService := services.NewSubmissionService(submissionRepo, batchRepo, fileStorage, aiService, dictService)
-	submissionHandler := api.NewSubmissionHandler(submissionService, aiService, dictService)
-	batchHandler := api.NewBatchHandler(submissionService)
+	submissionService := services.NewSubmissionService(submissionRepo, batchRepo, activeStorage, aiService, dictService)
+	submissionHandler := api.NewSubmissionHandler(submissionService, aiService, dictService, consentRepo, activeStorage, cfg.JWTSecret)
+	batchHandler := api.NewBatchHandler(submissionService, activeStorage, cfg.JWTSecret)
 
 	refereeRepo := repository.NewRefereeRepository(dbPool)
 	refereeService := services.NewRefereeService(refereeRepo)
-	refereeHandler := api.NewRefereeHandler(refereeService)
+	refereeHandler := api.NewRefereeHandler(refereeService, activeStorage, cfg.JWTSecret)
 
+	// Hız sınırlayıcılar (Rate Limiting)
+	authLimiter := api.NewRateLimiter(15, time.Minute)
+	uploadLimiter := api.NewRateLimiter(30, time.Minute)
+	globalLimiter := api.NewRateLimiter(180, time.Minute)
 
 	// 5. HTTP Yönlendirici (ServeMux)
 	mux := http.NewServeMux()
 
-	// Yüklenen fotoğrafları servis eden statik dosya sunucusu
-	mux.Handle("GET /uploads/", http.StripPrefix("/uploads/", http.FileServer(http.Dir("./uploads"))))
+	// Yüklenen fotoğraf/videoları yalnızca geçerli kısa ömürlü imzalı URL ile sun (dizin listelemesi kapalı)
+	mux.HandleFunc("GET /uploads/{path...}", mediaHandler.ServeMedia)
+	mux.HandleFunc("GET /uploads", mediaHandler.ServeMedia)
 
 	// Kök endpoint (Tarayıcıdan http://localhost:8000 açıldığında)
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
@@ -102,20 +135,22 @@ func main() {
 		_, _ = w.Write([]byte(`{"status":"ok","db":"connected"}`))
 	})
 
-	// Kimlik Doğrulama Endpoint'leri (Hem /api/auth/... hem de /auth/... desteklenir)
-	mux.HandleFunc("POST /api/auth/register", authHandler.Register)
-	mux.HandleFunc("POST /auth/register", authHandler.Register)
+	// Kimlik Doğrulama Endpoint'leri (Hız sınırlı, hem /api/auth/... hem de /auth/... desteklenir)
+	registerHandler := authLimiter.LimitHandler("auth_register", authHandler.Register)
+	mux.HandleFunc("POST /api/auth/register", registerHandler)
+	mux.HandleFunc("POST /auth/register", registerHandler)
 
-	mux.HandleFunc("POST /api/auth/login", authHandler.Login)
-	mux.HandleFunc("POST /auth/login", authHandler.Login)
+	loginHandler := authLimiter.LimitHandler("auth_login", authHandler.Login)
+	mux.HandleFunc("POST /api/auth/login", loginHandler)
+	mux.HandleFunc("POST /auth/login", loginHandler)
 
-	meHandler := api.AuthMiddleware(cfg.JWTSecret, authHandler.Me)
+	meHandler := api.AuthMiddlewareWithStatusCheck(cfg.JWTSecret, userRepo, authHandler.Me)
 	mux.HandleFunc("GET /api/auth/me", meHandler)
 	mux.HandleFunc("GET /auth/me", meHandler)
 
-	// Yöneticiye Özel Endpoint'ler (Sadece 'admin' rolü erişebilir)
+	// Yöneticiye Özel Endpoint'ler (Sadece aktif 'admin' rolü erişebilir)
 	adminOnly := func(handler http.HandlerFunc) http.HandlerFunc {
-		return api.AuthMiddleware(cfg.JWTSecret, api.RequireRole(models.RoleAdmin, handler))
+		return api.AuthMiddlewareWithStatusCheck(cfg.JWTSecret, userRepo, api.RequireRole(models.RoleAdmin, handler))
 	}
 
 	// 1. Sekme: Genel Bakış
@@ -128,7 +163,7 @@ func main() {
 	mux.HandleFunc("PUT /api/admin/words", adminOnly(adminHandler.UpdateWordSetting))
 	mux.HandleFunc("PUT /admin/words", adminOnly(adminHandler.UpdateWordSetting))
 
-	// 3. Sekme: Hakem Yönetimi & Kilit Çözme (Force Unlock)
+	// 3. Sekme: Uzman Yönetimi & Kilit Çözme (Force Unlock)
 	mux.HandleFunc("POST /api/admin/referees", adminOnly(adminHandler.CreateReferee))
 	mux.HandleFunc("POST /admin/referees", adminOnly(adminHandler.CreateReferee))
 	mux.HandleFunc("GET /api/admin/referees", adminOnly(adminHandler.ListReferees))
@@ -158,12 +193,12 @@ func main() {
 	mux.HandleFunc("GET /api/admin/export", adminOnly(adminHandler.ExportDataset))
 	mux.HandleFunc("GET /admin/export", adminOnly(adminHandler.ExportDataset))
 
-	// Hakem ve Yöneticiye Özel Endpoint'ler (Hakem veya Admin erişebilir)
+	// Uzman ve Yöneticiye Özel Endpoint'ler (Aktif Uzman veya Admin erişebilir)
 	refereeOrAdmin := func(handler http.HandlerFunc) http.HandlerFunc {
-		return api.AuthMiddleware(cfg.JWTSecret, api.RequireAnyRole(handler, models.RoleReferee, models.RoleAdmin))
+		return api.AuthMiddlewareWithStatusCheck(cfg.JWTSecret, userRepo, api.RequireAnyRole(handler, models.RoleReferee, models.RoleAdmin))
 	}
 
-	// Hakem Değerlendirme, Kullanıcı Havuzu ve Kara Liste Oylama Rotaları
+	// Uzman Değerlendirme, Kullanıcı Havuzu ve Kara Liste Oylama Rotaları
 	mux.HandleFunc("GET /api/referee/batches", refereeOrAdmin(refereeHandler.GetPendingBatches))
 	mux.HandleFunc("GET /referee/batches", refereeOrAdmin(refereeHandler.GetPendingBatches))
 
@@ -188,21 +223,34 @@ func main() {
 	mux.HandleFunc("POST /api/referee/blacklist/{userId}/vote", refereeOrAdmin(refereeHandler.VoteBlacklist))
 	mux.HandleFunc("POST /referee/blacklist/{userId}/vote", refereeOrAdmin(refereeHandler.VoteBlacklist))
 
-	// Katılımcı Fotoğraf Yükleme ve Takip Endpoint'leri (Oturum zorunlu)
+	// Katılımcı Fotoğraf Yükleme ve Takip Endpoint'leri (Aktif oturum zorunlu)
 	authOnly := func(handler http.HandlerFunc) http.HandlerFunc {
-		return api.AuthMiddleware(cfg.JWTSecret, handler)
+		return api.AuthMiddlewareWithStatusCheck(cfg.JWTSecret, userRepo, handler)
 	}
+
+	// KVKK Aydınlatma ve Açık Rıza Durumu / Onayı
+	mux.HandleFunc("GET /api/consent/status", authOnly(consentHandler.GetStatus))
+	mux.HandleFunc("GET /consent/status", authOnly(consentHandler.GetStatus))
+	mux.HandleFunc("POST /api/consent/accept", authOnly(consentHandler.Accept))
+	mux.HandleFunc("POST /consent/accept", authOnly(consentHandler.Accept))
+
+	// Cloudflare R2 Doğrudan Yükleme için Kısa Ömürlü Presigned PUT URL (STORAGE_DRIVER=r2 iken)
+	presignUploadHandler := authOnly(uploadLimiter.LimitHandler("presign_upload", mediaHandler.PresignUpload))
+	mux.HandleFunc("POST /api/media/presign-upload", presignUploadHandler)
+	mux.HandleFunc("POST /media/presign-upload", presignUploadHandler)
 
 	// Sözlük Etiket Listesi ve Arama Endpoint'i
 	mux.HandleFunc("GET /api/dictionary", authOnly(submissionHandler.SearchDictionary))
 	mux.HandleFunc("GET /dictionary", authOnly(submissionHandler.SearchDictionary))
 
-	// Yapay Zeka ile Doğrulama (Ollama)
-	mux.HandleFunc("POST /api/submissions/ai-check", authOnly(submissionHandler.AICheck))
-	mux.HandleFunc("POST /submissions/ai-check", authOnly(submissionHandler.AICheck))
+	// Yapay Zeka ile Doğrulama (Ollama - hız sınırlı)
+	aiCheckHandler := authOnly(uploadLimiter.LimitHandler("ai_check", submissionHandler.AICheck))
+	mux.HandleFunc("POST /api/submissions/ai-check", aiCheckHandler)
+	mux.HandleFunc("POST /submissions/ai-check", aiCheckHandler)
 
-	mux.HandleFunc("POST /api/submissions", authOnly(submissionHandler.Upload))
-	mux.HandleFunc("POST /submissions", authOnly(submissionHandler.Upload))
+	uploadHandler := authOnly(uploadLimiter.LimitHandler("upload", submissionHandler.Upload))
+	mux.HandleFunc("POST /api/submissions", uploadHandler)
+	mux.HandleFunc("POST /submissions", uploadHandler)
 
 	mux.HandleFunc("GET /api/submissions/my", authOnly(submissionHandler.GetMySubmissions))
 	mux.HandleFunc("GET /submissions/my", authOnly(submissionHandler.GetMySubmissions))
@@ -216,7 +264,7 @@ func main() {
 	mux.HandleFunc("DELETE /api/submissions/{id}", authOnly(submissionHandler.DeleteSubmission))
 	mux.HandleFunc("DELETE /submissions/{id}", authOnly(submissionHandler.DeleteSubmission))
 
-	// Paket (Batch) Yönetimi - Taslak paket görüntüleme ve hakeme gönderme
+	// Paket (Batch) Yönetimi - Taslak paket görüntüleme ve uzmana gönderme
 	mux.HandleFunc("GET /api/submissions/batch/current", authOnly(batchHandler.GetCurrentBatch))
 	mux.HandleFunc("GET /submissions/batch/current", authOnly(batchHandler.GetCurrentBatch))
 
@@ -230,33 +278,8 @@ func main() {
 	mux.HandleFunc("GET /submissions/batches/{id}", authOnly(batchHandler.GetBatchDetails))
 
 
-	// CORS ve URL sonundaki slash (/) işaretini temizleyen ve gelen istekleri loglayan ara yazılım
-	var rootHandler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// CORS Başlıkları
-		origin := r.Header.Get("Origin")
-		if origin != "" {
-			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Set("Access-Control-Allow-Credentials", "true")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, Origin, X-Requested-With")
-		} else {
-			w.Header().Set("Access-Control-Allow-Origin", "*")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, Origin, X-Requested-With")
-		}
-
-		// Preflight OPTIONS sorgularını anında 204 No Content ile yanıtla
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-
-		if r.URL.Path != "/" && strings.HasSuffix(r.URL.Path, "/") {
-			r.URL.Path = strings.TrimSuffix(r.URL.Path, "/")
-		}
-		log.Printf("📥 Gelen İstek: [%s] %s", r.Method, r.URL.Path)
-		mux.ServeHTTP(w, r)
-	})
+	// Sıkı CORS, güvenlik başlıkları ve genel hız sınırı ara yazılımı
+	rootHandler := api.SecurityMiddleware(cfg.CORSAllowedOrigins, globalLimiter, mux)
 
 	server := &http.Server{
 		Addr:         ":" + cfg.Port,

@@ -8,24 +8,29 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"isaretle-iletisim/backend/internal/models"
 	"isaretle-iletisim/backend/internal/services"
+	"isaretle-iletisim/backend/internal/storage"
 )
 
 // AdminHandler yönetici HTTP işlemlerini yönetir
 type AdminHandler struct {
 	adminService *services.AdminService
+	storage      storage.MediaStorage
+	mediaSecret  string
 }
 
 // NewAdminHandler yeni bir AdminHandler oluşturur
-func NewAdminHandler(adminService *services.AdminService) *AdminHandler {
-	return &AdminHandler{adminService: adminService}
+func NewAdminHandler(adminService *services.AdminService, mediaStorage storage.MediaStorage, mediaSecret string) *AdminHandler {
+	return &AdminHandler{
+		adminService: adminService,
+		storage:      mediaStorage,
+		mediaSecret:  mediaSecret,
+	}
 }
 
 // GetOverview 1. Sekme (Genel Bakış) istatistiklerini döner (GET /api/admin/overview)
@@ -79,7 +84,7 @@ func (h *AdminHandler) UpdateWordSetting(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, item)
 }
 
-// CreateReferee 3. Sekme: Yönetici tarafından yeni hakem hesabı oluşturur (POST /api/admin/referees)
+// CreateReferee 3. Sekme: Yönetici tarafından yeni uzman hesabı oluşturur (POST /api/admin/referees)
 func (h *AdminHandler) CreateReferee(w http.ResponseWriter, r *http.Request) {
 	var req models.CreateRefereeRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -96,7 +101,7 @@ func (h *AdminHandler) CreateReferee(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, resp)
 }
 
-// ListReferees 3. Sekme: Sistemdeki hakemleri performans, bias ve zimmetleriyle listeler (GET /api/admin/referees)
+// ListReferees 3. Sekme: Sistemdeki uzmanları performans, bias ve zimmetleriyle listeler (GET /api/admin/referees)
 func (h *AdminHandler) ListReferees(w http.ResponseWriter, r *http.Request) {
 	resp, err := h.adminService.ListReferees(r.Context())
 	if err != nil {
@@ -107,11 +112,11 @@ func (h *AdminHandler) ListReferees(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// UpdateRefereeStatus 3. Sekme: Hakem yetkisini dondurur veya aktifleştirir (PATCH /api/admin/referees/{id}/status)
+// UpdateRefereeStatus 3. Sekme: Uzman yetkisini dondurur veya aktifleştirir (PATCH /api/admin/referees/{id}/status)
 func (h *AdminHandler) UpdateRefereeStatus(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if id == "" {
-		writeError(w, http.StatusBadRequest, "Hakem ID belirtilmedi.")
+		writeError(w, http.StatusBadRequest, "Uzman ID belirtilmedi.")
 		return
 	}
 
@@ -126,7 +131,7 @@ func (h *AdminHandler) UpdateRefereeStatus(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]string{"message": "Hakem yetki durumu güncellendi."})
+	writeJSON(w, http.StatusOK, map[string]string{"message": "Uzman yetki durumu güncellendi."})
 }
 
 // ForceUnlockBatch 3. Sekme: Takılı kalan paket zimmetini zorla çözer (POST /api/admin/batches/{userId}/unlock)
@@ -168,6 +173,10 @@ func (h *AdminHandler) GetUsersForModeration(w http.ResponseWriter, r *http.Requ
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+
+	for i := range users {
+		signSubmissionsMedia(users[i].SampleSubmissions, h.storage, h.mediaSecret)
 	}
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
@@ -238,10 +247,14 @@ func (h *AdminHandler) GetDataPool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if resp != nil {
+		signSubmissionsMedia(resp.Submissions, h.storage, h.mediaSecret)
+	}
+
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// ArchiveSignPackage 5. Sekme: Hakemin onayladığı fotoğrafları paket halinde kalıcı arşive kaydeder (POST /api/admin/datapool/archive)
+// ArchiveSignPackage 5. Sekme: Uzmanın onayladığı fotoğrafları paket halinde kalıcı arşive kaydeder (POST /api/admin/datapool/archive)
 func (h *AdminHandler) ArchiveSignPackage(w http.ResponseWriter, r *http.Request) {
 	var req models.ArchiveSignPackageRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -292,7 +305,21 @@ func (h *AdminHandler) AdminReviewSubmission(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	signSubmissionMedia(sub, h.storage, h.mediaSecret)
 	writeJSON(w, http.StatusOK, sub)
+}
+
+// sanitizeCSVCell Excel formül enjeksiyonuna (CSV Injection) karşı başlangıç karakterlerini güvenli hale getirir
+func sanitizeCSVCell(val string) string {
+	if val == "" {
+		return val
+	}
+	switch val[0] {
+	case '=', '+', '-', '@', '\t', '\r':
+		return "'" + val
+	default:
+		return val
+	}
 }
 
 func buildCSVBytes(subs []models.Submission) ([]byte, error) {
@@ -304,6 +331,8 @@ func buildCSVBytes(subs []models.Submission) ([]byte, error) {
 	_ = writer.Write([]string{
 		"submission_id",
 		"sign_label",
+		"media_type",
+		"duration_ms",
 		"status",
 		"dominant_hand",
 		"ai_confidence",
@@ -323,16 +352,22 @@ func buildCSVBytes(subs []models.Submission) ([]byte, error) {
 		if s.RefereeFullName != nil {
 			refName = *s.RefereeFullName
 		}
+		mediaType := s.MediaType
+		if mediaType == "" {
+			mediaType = models.MediaTypeImage
+		}
 		_ = writer.Write([]string{
-			s.ID,
-			s.SignLabel,
-			string(s.Status),
-			s.DominantHand,
+			sanitizeCSVCell(s.ID),
+			sanitizeCSVCell(s.SignLabel),
+			sanitizeCSVCell(mediaType),
+			strconv.Itoa(s.DurationMs),
+			sanitizeCSVCell(string(s.Status)),
+			sanitizeCSVCell(s.DominantHand),
 			aiConf,
-			s.UserID,
-			s.UserFullName,
-			refName,
-			s.ImageURL,
+			sanitizeCSVCell(s.UserID),
+			sanitizeCSVCell(s.UserFullName),
+			sanitizeCSVCell(refName),
+			sanitizeCSVCell(s.ImageURL),
 			s.CreatedAt.Format(time.RFC3339),
 		})
 	}
@@ -405,29 +440,34 @@ func (h *AdminHandler) ExportDataset(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		// 3. Ham görselleri ImageFolder formatında (images/ETIKET/id.jpg) ekle
+		// 3. Ham görsel ve videoları ImageFolder/VideoFolder formatında depolama sürücüsünden (yerel veya R2) akışla ekle
 		for _, s := range subs {
-			relPath := strings.TrimPrefix(s.ImageURL, "/")
-			if !strings.HasPrefix(relPath, "uploads/") {
+			if h.storage == nil {
 				continue
 			}
-			localPath := filepath.FromSlash("./" + relPath)
-			imgFile, err := os.Open(localPath)
-			if err != nil {
+			mediaStream, ext, streamErr := h.storage.OpenStream(r.Context(), s.ImageURL)
+			if streamErr != nil {
 				continue
 			}
 
-			ext := filepath.Ext(localPath)
 			if ext == "" {
-				ext = ".jpg"
+				if s.MediaType == models.MediaTypeVideo {
+					ext = ".webm"
+				} else {
+					ext = ".jpg"
+				}
 			}
 			folder := sanitizeFolderName(s.SignLabel)
-			zipEntryPath := fmt.Sprintf("images/%s/%s_%s%s", folder, s.DominantHand, s.ID, ext)
+			mediaRoot := "images"
+			if s.MediaType == models.MediaTypeVideo || ext == ".webm" || ext == ".mp4" || ext == ".mov" {
+				mediaRoot = "videos"
+			}
+			zipEntryPath := fmt.Sprintf("%s/%s/%s_%s%s", mediaRoot, folder, s.DominantHand, s.ID, ext)
 
 			if entryWriter, err := zipWriter.Create(zipEntryPath); err == nil {
-				_, _ = io.Copy(entryWriter, imgFile)
+				_, _ = io.Copy(entryWriter, mediaStream)
 			}
-			_ = imgFile.Close()
+			_ = mediaStream.Close()
 		}
 		return
 	}
