@@ -2,7 +2,7 @@ package models
 
 import "time"
 
-// ContributorBatchResponse bir kullanıcının hakem inceleme havuzundaki özet bilgisidir
+// ContributorBatchResponse bir kullanıcının uzman inceleme havuzundaki özet bilgisidir
 type ContributorBatchResponse struct {
 	UserID                  string    `json:"user_id"`
 	FullName                string    `json:"full_name"`
@@ -16,18 +16,18 @@ type ContributorBatchResponse struct {
 	CreatedAt               time.Time `json:"created_at"`
 }
 
-// ReviewSubmissionRequest hakemin fotoğrafa verdiği karar isteğidir
+// ReviewSubmissionRequest uzmanın fotoğrafa verdiği karar isteğidir
 type ReviewSubmissionRequest struct {
 	Decision string `json:"decision"` // "approved", "rejected", "irrelevant"
 	Note     string `json:"note,omitempty"`
 }
 
-// SpamUserRequest hakemin bir kullanıcıyı doğrudan spama sevk etme isteğidir
+// SpamUserRequest uzmanın bir kullanıcıyı doğrudan spama sevk etme isteğidir
 type SpamUserRequest struct {
 	Reason string `json:"reason"`
 }
 
-// BlacklistVoteRequest hakemin kara listedeki bir kullanıcıya oy verme isteğidir
+// BlacklistVoteRequest uzmanın kara listedeki bir kullanıcıya oy verme isteğidir
 type BlacklistVoteRequest struct {
 	Vote   string `json:"vote"` // "ban", "forgive"
 	Reason string `json:"reason,omitempty"`
@@ -44,6 +44,7 @@ type BlacklistUserResponse struct {
 	BanVotesCount      int          `json:"ban_votes_count"`
 	ForgiveVotesCount  int          `json:"forgive_votes_count"`
 	TotalRefereesCount int          `json:"total_referees_count"`
+	VoteThreshold      int          `json:"vote_threshold"`
 	CurrentUserVote    *string      `json:"current_user_vote,omitempty"`
 	Submissions        []Submission `json:"submissions,omitempty"`
 }

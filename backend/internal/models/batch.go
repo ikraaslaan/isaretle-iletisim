@@ -7,11 +7,11 @@ type BatchStatus string
 
 const (
 	BatchStatusDraft     BatchStatus = "draft"     // Kullanıcı fotoğraf ekliyor / henüz gönderilmemiş fotoğraflar var
-	BatchStatusSubmitted BatchStatus = "submitted" // Hakeme gönderildi
-	BatchStatusCompleted BatchStatus = "completed" // Hakem incelemesini tamamladı
+	BatchStatusSubmitted BatchStatus = "submitted" // Uzmana gönderildi
+	BatchStatusCompleted BatchStatus = "completed" // Uzman incelemesini tamamladı
 )
 
-// SubmissionBatch kullanıcının hakeme göndereceği fotoğraf paketidir
+// SubmissionBatch kullanıcının uzmana göndereceği fotoğraf paketidir
 type SubmissionBatch struct {
 	ID          string      `json:"id"`
 	UserID      string      `json:"user_id"`

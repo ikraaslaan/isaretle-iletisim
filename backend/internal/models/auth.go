@@ -4,9 +4,11 @@ import "time"
 
 // RegisterRequest normal kullanıcı kayıt isteğidir (rol seçimi dışarıya kapalıdır)
 type RegisterRequest struct {
-	Email    string `json:"email"`
-	Password string `json:"password"`
-	FullName string `json:"full_name"`
+	Email        string `json:"email"`
+	Password     string `json:"password"`
+	FullName     string `json:"full_name"`
+	KVKKAccepted bool   `json:"kvkk_accepted"`
+	KVKKVersion  string `json:"kvkk_version,omitempty"`
 }
 
 // LoginRequest kullanıcı giriş isteğidir

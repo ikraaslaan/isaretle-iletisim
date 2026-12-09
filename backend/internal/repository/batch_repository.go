@@ -24,9 +24,9 @@ func NewBatchRepository(pool *pgxpool.Pool) *BatchRepository {
 
 // GetOrCreateDraftBatch kullanıcının aktif paketini getirir.
 // Kurallar:
-// 1. Mevcut paketin kotası (max_photos) dolmadan yeni paket açılmaz (hakeme gönderilmiş olsa bile yeni fotoğraflar aynı pakete ilave edilir).
-// 2. Paket kotası dolduktan sonra da hakem o paketteki tüm fotoğrafları değerlendirmeden yeni paket açılmaz.
-// 3. Ancak mevcut paket kotasını doldurmuş VE hakem içindeki tüm fotoğrafları değerlendirmişse yeni paket açılır.
+// 1. Mevcut paketin kotası (max_photos) dolmadan yeni paket açılmaz (uzmana gönderilmiş olsa bile yeni fotoğraflar aynı pakete ilave edilir).
+// 2. Paket kotası dolduktan sonra da uzman o paketteki tüm fotoğrafları değerlendirmeden yeni paket açılmaz.
+// 3. Ancak mevcut paket kotasını doldurmuş VE uzman içindeki tüm fotoğrafları değerlendirmişse yeni paket açılır.
 func (r *BatchRepository) GetOrCreateDraftBatch(ctx context.Context, userID string, maxPhotos int) (*models.SubmissionBatch, error) {
 	// 0. Kullanıcının aktif ve engellenmemiş olduğunu doğrula
 	var isActive bool
@@ -38,7 +38,7 @@ func (r *BatchRepository) GetOrCreateDraftBatch(ctx context.Context, userID stri
 		return nil, errors.New("hesabınız askıya alındığı veya engellendiği için işlem yapamazsınız")
 	}
 
-	// 1. Henüz tamamlanmamış (kotası dolmamış VEYA hakem tarafından henüz tüm fotoğrafları değerlendirilmemiş) en ilk paketi bul
+	// 1. Henüz tamamlanmamış (kotası dolmamış VEYA uzman tarafından henüz tüm fotoğrafları değerlendirilmemiş) en ilk paketi bul
 	activeQuery := `
 	SELECT b.id, b.user_id, b.batch_number, b.status,
 	       (SELECT COUNT(*) FROM submissions s WHERE s.batch_id = b.id) AS actual_count,
@@ -76,7 +76,7 @@ func (r *BatchRepository) GetOrCreateDraftBatch(ctx context.Context, userID stri
 
 	// 2. Buraya gelindiyse ya kullanıcının hiç paketi yoktur ya da mevcut paketlerinin tamamı:
 	//    - Kotasını doldurmuş (12/12) VE
-	//    - Hakem tarafından tüm fotoğrafları değerlendirilmiş (0 bekleyen) durumdadır.
+	//    - Uzman tarafından tüm fotoğrafları değerlendirilmiş (0 bekleyen) durumdadır.
 	//    Bu durumda bir sonraki paketi oluşturabiliriz!
 	var lastBatchNum int
 	_ = r.pool.QueryRow(ctx, `SELECT COALESCE(MAX(batch_number), 0) FROM submission_batches WHERE user_id = $1`, userID).Scan(&lastBatchNum)
@@ -120,7 +120,7 @@ func (r *BatchRepository) GetBatchWithSubmissions(ctx context.Context, userID st
 	return r.GetBatchByIDWithSubmissions(ctx, batch.ID, userID)
 }
 
-// SubmitBatch paketteki henüz gönderilmemiş (draft/ai_pending) fotoğrafları hakeme gönderir
+// SubmitBatch paketteki henüz gönderilmemiş (draft/ai_pending) fotoğrafları uzmana gönderir
 func (r *BatchRepository) SubmitBatch(ctx context.Context, batchID, userID string) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -155,7 +155,7 @@ func (r *BatchRepository) SubmitBatch(ctx context.Context, batchID, userID strin
 		batchID,
 	).Scan(&draftPhotoCount)
 	if draftPhotoCount == 0 {
-		return fmt.Errorf("pakette hakeme gönderilecek yeni fotoğraf bulunmuyor")
+		return fmt.Errorf("pakette uzmana gönderilecek yeni fotoğraf bulunmuyor")
 	}
 
 	// Paketteki draft/ai_pending fotoğrafları pending yap
@@ -206,7 +206,8 @@ func (r *BatchRepository) GetBatchByIDWithSubmissions(ctx context.Context, batch
 	b.SubmittedAt = submittedAt
 
 	subsQuery := `
-	SELECT id, user_id, batch_id::text, COALESCE(sign_label, ''), image_url, status::text,
+	SELECT id, user_id, batch_id::text, COALESCE(sign_label, ''), COALESCE(dominant_hand, 'right'),
+	       COALESCE(media_type, 'image'), image_url, thumbnail_url, COALESCE(duration_ms, 0), status::text,
 	       rejection_reason, ai_validation_result, created_at, COALESCE(updated_at, created_at),
 	       referee_id, referee_decision, referee_note
 	FROM submissions
@@ -215,7 +216,7 @@ func (r *BatchRepository) GetBatchByIDWithSubmissions(ctx context.Context, batch
 	`
 	rows, err := r.pool.Query(ctx, subsQuery, b.ID)
 	if err != nil {
-		return nil, fmt.Errorf("paket fotoğrafları sorgulanamadı: %w", err)
+		return nil, fmt.Errorf("paket kayıtları sorgulanamadı: %w", err)
 	}
 	defer rows.Close()
 
@@ -225,11 +226,12 @@ func (r *BatchRepository) GetBatchByIDWithSubmissions(ctx context.Context, batch
 		var statusStr string
 		var aiJSON []byte
 		if err := rows.Scan(
-			&s.ID, &s.UserID, &s.BatchID, &s.SignLabel, &s.ImageURL,
+			&s.ID, &s.UserID, &s.BatchID, &s.SignLabel, &s.DominantHand,
+			&s.MediaType, &s.ImageURL, &s.ThumbnailURL, &s.DurationMs,
 			&statusStr, &s.RejectionReason, &aiJSON,
 			&s.CreatedAt, &s.UpdatedAt, &s.RefereeID, &s.RefereeDecision, &s.RefereeNote,
 		); err != nil {
-			return nil, fmt.Errorf("fotoğraf kaydı okunamadı: %w", err)
+			return nil, fmt.Errorf("kayıt okunamadı: %w", err)
 		}
 		s.Status = models.SubmissionStatus(statusStr)
 		if len(aiJSON) > 0 {

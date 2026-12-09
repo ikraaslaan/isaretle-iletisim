@@ -39,24 +39,30 @@ func (r *SubmissionRepository) CreateSubmissionInBatch(ctx context.Context, sub 
 	}
 	sub.DominantHand = hand
 
+	mediaType := strings.TrimSpace(sub.MediaType)
+	if mediaType != models.MediaTypeVideo {
+		mediaType = models.MediaTypeImage
+	}
+	sub.MediaType = mediaType
+
 	var query string
 	var args []interface{}
 
 	if batchID != "" {
 		query = `
-	INSERT INTO submissions (user_id, sign_label, dominant_hand, image_url, status, ai_validation_result, batch_id)
-	VALUES ($1, $2, $3, $4, $5, $6, $7)
+	INSERT INTO submissions (user_id, sign_label, dominant_hand, media_type, image_url, thumbnail_url, duration_ms, status, ai_validation_result, batch_id)
+	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 	RETURNING id, created_at, COALESCE(updated_at, created_at);
 	`
-		args = []interface{}{sub.UserID, sub.SignLabel, sub.DominantHand, sub.ImageURL, sub.Status, aiJSON, batchID}
+		args = []interface{}{sub.UserID, sub.SignLabel, sub.DominantHand, sub.MediaType, sub.ImageURL, sub.ThumbnailURL, sub.DurationMs, sub.Status, aiJSON, batchID}
 		sub.BatchID = &batchID
 	} else {
 		query = `
-	INSERT INTO submissions (user_id, sign_label, dominant_hand, image_url, status, ai_validation_result)
-	VALUES ($1, $2, $3, $4, $5, $6)
+	INSERT INTO submissions (user_id, sign_label, dominant_hand, media_type, image_url, thumbnail_url, duration_ms, status, ai_validation_result)
+	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 	RETURNING id, created_at, COALESCE(updated_at, created_at);
 	`
-		args = []interface{}{sub.UserID, sub.SignLabel, sub.DominantHand, sub.ImageURL, sub.Status, aiJSON}
+		args = []interface{}{sub.UserID, sub.SignLabel, sub.DominantHand, sub.MediaType, sub.ImageURL, sub.ThumbnailURL, sub.DurationMs, sub.Status, aiJSON}
 	}
 
 	return r.pool.QueryRow(ctx, query, args...).Scan(&sub.ID, &sub.CreatedAt, &sub.UpdatedAt)
@@ -140,7 +146,11 @@ func (r *SubmissionRepository) GetDictionaryMetaForContributor(ctx context.Conte
 		UNION
 		SELECT c.lbl
 		FROM counts c
-		WHERE c.app_cnt >= $1;
+		WHERE c.app_cnt >= $1
+		  AND NOT EXISTS (
+		      SELECT 1 FROM sign_settings ss2
+		      WHERE UPPER(ss2.sign_label) = c.lbl
+		  );
 	`, defaultQuota)
 	var disabledWords []string
 	if err == nil {
@@ -159,10 +169,10 @@ func (r *SubmissionRepository) GetDictionaryMetaForContributor(ctx context.Conte
 	return urgentList, disabledWords, defaultQuota, nil
 }
 
-// GetSubmissionsByUserID kullanıcının yüklediği fotoğrafları listeler
+// GetSubmissionsByUserID kullanıcının yüklediği fotoğraf ve videoları listeler
 func (r *SubmissionRepository) GetSubmissionsByUserID(ctx context.Context, userID string) ([]models.Submission, error) {
 	query := `
-	SELECT id, user_id, batch_id::text, COALESCE(sign_label, ''), COALESCE(dominant_hand, 'right'), image_url, status::text, rejection_reason, ai_validation_result, created_at, COALESCE(updated_at, created_at), referee_id, referee_decision, referee_note
+	SELECT id, user_id, batch_id::text, COALESCE(sign_label, ''), COALESCE(dominant_hand, 'right'), COALESCE(media_type, 'image'), image_url, thumbnail_url, COALESCE(duration_ms, 0), status::text, rejection_reason, ai_validation_result, created_at, COALESCE(updated_at, created_at), referee_id, referee_decision, referee_note
 	FROM submissions
 	WHERE user_id = $1
 	ORDER BY created_at DESC;
@@ -185,7 +195,10 @@ func (r *SubmissionRepository) GetSubmissionsByUserID(ctx context.Context, userI
 			&s.BatchID,
 			&s.SignLabel,
 			&s.DominantHand,
+			&s.MediaType,
 			&s.ImageURL,
+			&s.ThumbnailURL,
+			&s.DurationMs,
 			&statusStr,
 			&s.RejectionReason,
 			&aiJSON,
@@ -261,7 +274,7 @@ func (r *SubmissionRepository) UpdateAIValidationResult(ctx context.Context, id 
 // GetSubmissionByID tek bir gönderiyi ID ile getirir
 func (r *SubmissionRepository) GetSubmissionByID(ctx context.Context, id string) (*models.Submission, error) {
 	query := `
-	SELECT id, user_id, batch_id::text, COALESCE(sign_label, ''), COALESCE(dominant_hand, 'right'), image_url, status::text, rejection_reason, ai_validation_result, created_at, COALESCE(updated_at, created_at), referee_id, referee_decision, referee_note
+	SELECT id, user_id, batch_id::text, COALESCE(sign_label, ''), COALESCE(dominant_hand, 'right'), COALESCE(media_type, 'image'), image_url, thumbnail_url, COALESCE(duration_ms, 0), status::text, rejection_reason, ai_validation_result, created_at, COALESCE(updated_at, created_at), referee_id, referee_decision, referee_note
 	FROM submissions
 	WHERE id = $1;
 	`
@@ -274,7 +287,10 @@ func (r *SubmissionRepository) GetSubmissionByID(ctx context.Context, id string)
 		&s.BatchID,
 		&s.SignLabel,
 		&s.DominantHand,
+		&s.MediaType,
 		&s.ImageURL,
+		&s.ThumbnailURL,
+		&s.DurationMs,
 		&statusStr,
 		&s.RejectionReason,
 		&aiJSON,

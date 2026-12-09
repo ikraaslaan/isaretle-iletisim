@@ -54,17 +54,16 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	UPDATE users SET reputation_score = 50.00 WHERE reputation_score IS NULL;
 	UPDATE users SET blacklist_status = 'none' WHERE blacklist_status IS NULL;
 
-	-- Yalnızca normal hakem reddi ('rejected') almış ve kredi puanı 0'ın altında olmayan kullanıcıları kara listeden çıkar
-	UPDATE users
-	SET blacklist_status = 'none', blacklisted_reason = NULL
-	WHERE blacklist_status = 'in_review'
-	  AND COALESCE(reputation_score, 50.00) >= 0
-	  AND NOT EXISTS (
-	      SELECT 1 FROM submissions s
-	      WHERE s.user_id = users.id AND s.status = 'irrelevant'
-	  );
-
-	ALTER TABLE submissions ALTER COLUMN status TYPE VARCHAR(50);
+	DO $$
+	BEGIN
+		IF EXISTS (
+			SELECT 1 FROM information_schema.columns
+			WHERE table_name = 'submissions' AND column_name = 'status' AND data_type != 'character varying'
+		) THEN
+			ALTER TABLE submissions ALTER COLUMN status TYPE VARCHAR(50);
+		END IF;
+	END
+	$$;
 	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS sign_label VARCHAR(150);
 	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS rejection_reason TEXT;
 	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS ai_validation_result JSONB;
@@ -75,6 +74,9 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS dominant_hand VARCHAR(20) NOT NULL DEFAULT 'right';
 	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS is_archived BOOLEAN NOT NULL DEFAULT FALSE;
 	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;
+	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS media_type VARCHAR(20) NOT NULL DEFAULT 'image';
+	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS thumbnail_url TEXT;
+	ALTER TABLE submissions ADD COLUMN IF NOT EXISTS duration_ms INT NOT NULL DEFAULT 0;
 
 	DO $$
 	BEGIN
@@ -96,10 +98,6 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		UNIQUE(user_id, referee_id)
 	);
-
-	-- Kara listede olmayan ('none') kullanıcıların eski oylarını temizle
-	DELETE FROM blacklist_votes
-	WHERE user_id IN (SELECT id FROM users WHERE COALESCE(blacklist_status, 'none') = 'none');
 
 	-- Gönderi Paketleri Tablosu
 	CREATE TABLE IF NOT EXISTS submission_batches (
@@ -139,12 +137,27 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 	);
 
+	-- KVKK Aydınlatma ve Açık Rıza Onay Kayıtları Tablosu
+	CREATE TABLE IF NOT EXISTS user_consents (
+		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+		user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		consent_type VARCHAR(60) NOT NULL DEFAULT 'kvkk_biometric_upload',
+		consent_version VARCHAR(30) NOT NULL,
+		accepted BOOLEAN NOT NULL DEFAULT TRUE,
+		ip_address VARCHAR(100),
+		user_agent TEXT,
+		accepted_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE(user_id, consent_type, consent_version)
+	);
+
 	CREATE INDEX IF NOT EXISTS idx_users_assigned_referee ON users(assigned_referee_id);
+	CREATE INDEX IF NOT EXISTS idx_user_consents_user_id ON user_consents(user_id);
 	CREATE INDEX IF NOT EXISTS idx_submissions_user_id ON submissions(user_id);
 	CREATE INDEX IF NOT EXISTS idx_submissions_status ON submissions(status);
 	CREATE INDEX IF NOT EXISTS idx_submissions_sign_label ON submissions(sign_label);
 	CREATE INDEX IF NOT EXISTS idx_submissions_referee ON submissions(referee_id);
 	CREATE INDEX IF NOT EXISTS idx_submissions_batch_id ON submissions(batch_id);
+	CREATE INDEX IF NOT EXISTS idx_submissions_media_type_status ON submissions(media_type, status);
 	CREATE INDEX IF NOT EXISTS idx_submission_batches_user ON submission_batches(user_id);
 	CREATE INDEX IF NOT EXISTS idx_blacklist_votes_user ON blacklist_votes(user_id);
 	`

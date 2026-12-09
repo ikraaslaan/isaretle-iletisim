@@ -8,10 +8,15 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"isaretle-iletisim/backend/internal/models"
 )
+
+func toTurkishUpperRepo(s string) string {
+	return strings.ToUpperSpecial(unicode.TurkishCase, strings.TrimSpace(s))
+}
 
 // AdminRepository yönetici panelinin 5 ana modülü için veritabanı işlemlerini yönetir
 type AdminRepository struct {
@@ -235,7 +240,7 @@ func (r *AdminRepository) GetSignSettingsMap(ctx context.Context) (map[string]mo
 			}
 			item.IsQuotaFull = item.ApprovedCount >= item.TargetQuota
 			item.ProgressPct = math.Min(100, math.Round((float64(item.ArchivedCount)*1000.0)/float64(item.TargetQuota))/10.0)
-			res[strings.ToUpper(strings.TrimSpace(item.SignLabel))] = item
+			res[toTurkishUpperRepo(item.SignLabel)] = item
 		}
 	}
 
@@ -331,7 +336,7 @@ func (r *AdminRepository) GetSignProgressList(ctx context.Context, filterMode st
 
 // UpsertSignSetting bir kelimenin kota, pasiflik ve acil görev durumunu günceller
 func (r *AdminRepository) UpsertSignSetting(ctx context.Context, req models.UpdateSignSettingRequest) (*models.SignTaskItem, error) {
-	label := strings.ToUpper(strings.TrimSpace(req.SignLabel))
+	label := toTurkishUpperRepo(req.SignLabel)
 	if label == "" {
 		return nil, errors.New("kelime etiketi boş olamaz")
 	}
@@ -375,7 +380,7 @@ func (r *AdminRepository) UpsertSignSetting(ctx context.Context, req models.Upda
 	return &item, nil
 }
 
-// GetAllLockedBatches şu anda hakemlerin üzerinde zimmetli olan tüm kullanıcı paketlerini getirir
+// GetAllLockedBatches şu anda uzmanların üzerinde zimmetli olan tüm kullanıcı paketlerini getirir
 func (r *AdminRepository) GetAllLockedBatches(ctx context.Context, timeoutHours int) ([]models.LockedBatchItem, error) {
 	if timeoutHours <= 0 {
 		timeoutHours = 72
@@ -428,7 +433,7 @@ func (r *AdminRepository) GetAllLockedBatches(ctx context.Context, timeoutHours 
 	return list, nil
 }
 
-// GetRefereesWithPerformance 3. Sekme (Hakem Yönetimi) için hakemleri, bias (sapma) analizini ve zimmetlerini döner
+// GetRefereesWithPerformance 3. Sekme (Uzman Yönetimi) için uzmanları, bias (sapma) analizini ve zimmetlerini döner
 func (r *AdminRepository) GetRefereesWithPerformance(ctx context.Context) ([]models.RefereePerformanceItem, error) {
 	settings, _ := r.GetSystemSettings(ctx)
 	allLocks, _ := r.GetAllLockedBatches(ctx, settings.LockTimeoutHours)
@@ -457,7 +462,7 @@ func (r *AdminRepository) GetRefereesWithPerformance(ctx context.Context) ([]mod
 
 	rows, err := r.pool.Query(ctx, query)
 	if err != nil {
-		return nil, fmt.Errorf("hakem performans listesi alınamadı: %w", err)
+		return nil, fmt.Errorf("uzman performans listesi alınamadı: %w", err)
 	}
 	defer rows.Close()
 
@@ -536,7 +541,7 @@ func (r *AdminRepository) GetRefereesWithPerformance(ctx context.Context) ([]mod
 	return list, nil
 }
 
-// UpdateRefereeStatus hakem yetkisini dondurur veya aktifleştirir; dondurulursa zimmetlerini boşa çıkarır
+// UpdateRefereeStatus uzman yetkisini dondurur veya aktifleştirir; dondurulursa zimmetlerini boşa çıkarır
 func (r *AdminRepository) UpdateRefereeStatus(ctx context.Context, refereeID string, isActive bool) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -550,14 +555,14 @@ func (r *AdminRepository) UpdateRefereeStatus(ctx context.Context, refereeID str
 		WHERE id = $1 AND role = 'referee';
 	`, refereeID, isActive)
 	if err != nil {
-		return fmt.Errorf("hakem durumu güncellenemedi: %w", err)
+		return fmt.Errorf("uzman durumu güncellenemedi: %w", err)
 	}
 	if cmd.RowsAffected() == 0 {
-		return errors.New("hakem bulunamadı")
+		return errors.New("uzman bulunamadı")
 	}
 
 	if !isActive {
-		// Pasife alınan hakemin üzerindeki zimmetleri genel havuza geri aktar
+		// Pasife alınan uzmanın üzerindeki zimmetleri genel havuza geri aktar
 		_, _ = tx.Exec(ctx, `
 			UPDATE users
 			SET assigned_referee_id = NULL, claimed_at = NULL, updated_at = NOW()
@@ -639,6 +644,7 @@ func (r *AdminRepository) GetUsersForModeration(ctx context.Context, filter stri
 	defer rows.Close()
 
 	var list []models.AdminUserModerationItem
+	var sampleUserIDs []string
 	for rows.Next() {
 		var item models.AdminUserModerationItem
 		if err := rows.Scan(
@@ -660,30 +666,49 @@ func (r *AdminRepository) GetUsersForModeration(ctx context.Context, filter stri
 		); err != nil {
 			return nil, err
 		}
-
-		// İncelemede veya banlı kullanıcılar için örnek görselleri getir
 		if item.BlacklistStatus != "none" || item.IrrelevantCount > 0 {
-			subRows, err := r.pool.Query(ctx, `
-				SELECT id, user_id, COALESCE(sign_label, ''), COALESCE(dominant_hand, 'right'), image_url, status::text, rejection_reason, created_at, COALESCE(updated_at, created_at)
+			sampleUserIDs = append(sampleUserIDs, item.ID)
+		}
+		list = append(list, item)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	// N+1 sorgu ve havuz kilitlenmesini önlemek için örnek ihlal kayıtlarını tek toplu sorguda çek
+	if len(sampleUserIDs) > 0 {
+		subRows, subErr := r.pool.Query(ctx, `
+			WITH ranked AS (
+				SELECT id, user_id, COALESCE(sign_label, '') AS sign_label, COALESCE(dominant_hand, 'right') AS dominant_hand,
+				       COALESCE(media_type, 'image') AS media_type, image_url, thumbnail_url, COALESCE(duration_ms, 0) AS duration_ms,
+				       status::text AS status, rejection_reason, created_at, COALESCE(updated_at, created_at) AS updated_at,
+				       ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY created_at DESC) AS rn
 				FROM submissions
-				WHERE user_id = $1 AND status = 'irrelevant'
-				ORDER BY created_at DESC
-				LIMIT 4;
-			`, item.ID)
-			if err == nil {
-				for subRows.Next() {
-					var s models.Submission
-					var st string
-					if err := subRows.Scan(&s.ID, &s.UserID, &s.SignLabel, &s.DominantHand, &s.ImageURL, &st, &s.RejectionReason, &s.CreatedAt, &s.UpdatedAt); err == nil {
-						s.Status = models.SubmissionStatus(st)
-						item.SampleSubmissions = append(item.SampleSubmissions, s)
-					}
+				WHERE user_id = ANY($1::uuid[]) AND status = 'irrelevant'
+			)
+			SELECT id, user_id, sign_label, dominant_hand, media_type, image_url, thumbnail_url, duration_ms, status, rejection_reason, created_at, updated_at
+			FROM ranked
+			WHERE rn <= 4
+			ORDER BY user_id, created_at DESC;
+		`, sampleUserIDs)
+		if subErr == nil {
+			samplesByUser := make(map[string][]models.Submission)
+			for subRows.Next() {
+				var s models.Submission
+				var st string
+				if scanErr := subRows.Scan(&s.ID, &s.UserID, &s.SignLabel, &s.DominantHand, &s.MediaType, &s.ImageURL, &s.ThumbnailURL, &s.DurationMs, &st, &s.RejectionReason, &s.CreatedAt, &s.UpdatedAt); scanErr == nil {
+					s.Status = models.SubmissionStatus(st)
+					samplesByUser[s.UserID] = append(samplesByUser[s.UserID], s)
 				}
-				subRows.Close()
+			}
+			subRows.Close()
+			for i := range list {
+				if subs, ok := samplesByUser[list[i].ID]; ok {
+					list[i].SampleSubmissions = subs
+				}
 			}
 		}
-
-		list = append(list, item)
 	}
 
 	if list == nil {
@@ -702,18 +727,21 @@ func (r *AdminRepository) ModerateUser(ctx context.Context, userID string, actio
 
 	switch action {
 	case "forgive":
-		// Banı kaldır, puanı 50'ye sıfırla, oyları temizle
-		_, err = tx.Exec(ctx, `
+		// Banı kaldır, puanı 50'ye sıfırla, oyları temizle (yalnızca katılımcı hesapları)
+		cmd, err := tx.Exec(ctx, `
 			UPDATE users
 			SET blacklist_status = 'none',
 			    is_active = true,
 			    reputation_score = 50.00,
 			    blacklisted_reason = NULL,
 			    updated_at = NOW()
-			WHERE id = $1;
+			WHERE id = $1 AND role = 'contributor';
 		`, userID)
 		if err != nil {
 			return err
+		}
+		if cmd.RowsAffected() == 0 {
+			return errors.New("yalnızca katılımcı hesapları üzerinde moderasyon işlemi uygulanabilir")
 		}
 		_, _ = tx.Exec(ctx, `DELETE FROM blacklist_votes WHERE user_id = $1;`, userID)
 
@@ -721,7 +749,7 @@ func (r *AdminRepository) ModerateUser(ctx context.Context, userID string, actio
 		if strings.TrimSpace(reason) == "" {
 			reason = "Yönetici kararıyla (Admin Overrule) kalıcı olarak engellendi"
 		}
-		_, err = tx.Exec(ctx, `
+		cmd, err := tx.Exec(ctx, `
 			UPDATE users
 			SET blacklist_status = 'banned',
 			    is_active = false,
@@ -729,36 +757,45 @@ func (r *AdminRepository) ModerateUser(ctx context.Context, userID string, actio
 			    assigned_referee_id = NULL,
 			    claimed_at = NULL,
 			    updated_at = NOW()
-			WHERE id = $1;
+			WHERE id = $1 AND role = 'contributor';
 		`, userID, reason)
 		if err != nil {
 			return err
 		}
+		if cmd.RowsAffected() == 0 {
+			return errors.New("yalnızca katılımcı hesapları engellenebilir")
+		}
 
 	case "reset_score":
-		_, err = tx.Exec(ctx, `
+		cmd, err := tx.Exec(ctx, `
 			UPDATE users
 			SET reputation_score = 50.00,
 			    updated_at = NOW()
-			WHERE id = $1;
+			WHERE id = $1 AND role = 'contributor';
 		`, userID)
 		if err != nil {
 			return err
+		}
+		if cmd.RowsAffected() == 0 {
+			return errors.New("yalnızca katılımcı hesaplarının puanı sıfırlanabilir")
 		}
 
 	case "in_review":
 		if strings.TrimSpace(reason) == "" {
 			reason = "Yönetici tarafından jüri incelemesine sevk edildi"
 		}
-		_, err = tx.Exec(ctx, `
+		cmd, err := tx.Exec(ctx, `
 			UPDATE users
 			SET blacklist_status = 'in_review',
 			    blacklisted_reason = $2,
 			    updated_at = NOW()
-			WHERE id = $1;
+			WHERE id = $1 AND role = 'contributor';
 		`, userID, reason)
 		if err != nil {
 			return err
+		}
+		if cmd.RowsAffected() == 0 {
+			return errors.New("yalnızca katılımcı hesapları jüri incelemesine sevk edilebilir")
 		}
 
 	default:
@@ -787,7 +824,7 @@ func (r *AdminRepository) GetDataPool(ctx context.Context, signLabel, filterMode
 		FROM submissions;
 	`).Scan(&totalArchived, &totalIncoming)
 
-	// Yalnızca hakemin onayladığı ve henüz kalıcı arşive kaydedilmemiş (is_archived = false) yeni gelen fotoğrafları getir
+	// Yalnızca uzmanın onayladığı ve henüz kalıcı arşive kaydedilmemiş (is_archived = false) yeni gelen fotoğraf/videoları getir
 	query := `
 	SELECT 
 		s.id,
@@ -796,7 +833,10 @@ func (r *AdminRepository) GetDataPool(ctx context.Context, signLabel, filterMode
 		s.batch_id::text,
 		COALESCE(s.sign_label, ''),
 		COALESCE(s.dominant_hand, 'right'),
+		COALESCE(s.media_type, 'image'),
 		s.image_url,
+		s.thumbnail_url,
+		COALESCE(s.duration_ms, 0),
 		s.status::text,
 		s.ai_validation_result,
 		COALESCE(s.is_archived, false),
@@ -835,7 +875,10 @@ func (r *AdminRepository) GetDataPool(ctx context.Context, signLabel, filterMode
 			&s.BatchID,
 			&s.SignLabel,
 			&s.DominantHand,
+			&s.MediaType,
 			&s.ImageURL,
+			&s.ThumbnailURL,
+			&s.DurationMs,
 			&statusStr,
 			&aiJSON,
 			&s.IsArchived,
@@ -869,7 +912,7 @@ func (r *AdminRepository) GetDataPool(ctx context.Context, signLabel, filterMode
 	}, nil
 }
 
-// ArchiveSignPackage hakemin onayladığı yeni fotoğrafları paket halinde kalıcı arşive (is_archived = true) kaydeder.
+// ArchiveSignPackage uzmanın onayladığı yeni fotoğrafları paket halinde kalıcı arşive (is_archived = true) kaydeder.
 // Kaydedilen fotoğraflar adminin gelen klasöründen kalkar ve o etiketin kalıcı arşiv sayısına (örn: 100 + 10 = 110) eklenir.
 func (r *AdminRepository) ArchiveSignPackage(ctx context.Context, signLabel string) (int64, error) {
 	trimmed := strings.TrimSpace(signLabel)
@@ -907,7 +950,7 @@ func (r *AdminRepository) ArchiveSignPackage(ctx context.Context, signLabel stri
 
 // AdminReviewSubmission (geriye uyumluluk)
 func (r *AdminRepository) AdminReviewSubmission(ctx context.Context, submissionID, adminID, decision, note string) (*models.Submission, error) {
-	return nil, errors.New("onaylama/reddetme işlemi hakemler tarafından yapılmaktadır")
+	return nil, errors.New("onaylama/reddetme işlemi uzmanlar tarafından yapılmaktadır")
 }
 
 // GetSubmissionsForExport dışa aktarma (CSV / ZIP) için kalıcı arşivdeki (veya onaylanmış) tüm verileri getirir
@@ -920,7 +963,10 @@ func (r *AdminRepository) GetSubmissionsForExport(ctx context.Context, signLabel
 		COALESCE(u.full_name, ''),
 		COALESCE(s.sign_label, ''),
 		COALESCE(s.dominant_hand, 'right'),
+		COALESCE(s.media_type, 'image'),
 		s.image_url,
+		s.thumbnail_url,
+		COALESCE(s.duration_ms, 0),
 		s.status::text,
 		s.ai_validation_result,
 		COALESCE(s.is_archived, false),
@@ -955,7 +1001,10 @@ func (r *AdminRepository) GetSubmissionsForExport(ctx context.Context, signLabel
 			&s.UserFullName,
 			&s.SignLabel,
 			&s.DominantHand,
+			&s.MediaType,
 			&s.ImageURL,
+			&s.ThumbnailURL,
+			&s.DurationMs,
 			&statusStr,
 			&aiJSON,
 			&s.IsArchived,

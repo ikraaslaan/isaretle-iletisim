@@ -7,7 +7,7 @@ type UserRole string
 
 const (
 	RoleContributor UserRole = "contributor" // Veri yükleyen normal kullanıcı (varsayılan)
-	RoleReferee     UserRole = "referee"     // Veri inceleyen hakem (sadece admin atayabilir)
+	RoleReferee     UserRole = "referee"     // Veri inceleyen uzman (sadece admin atayabilir)
 	RoleAdmin       UserRole = "admin"       // Sistem yöneticisi (sabit tanımlı)
 )
 

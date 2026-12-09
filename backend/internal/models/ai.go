@@ -7,7 +7,7 @@ type AIValidationResult struct {
 	IsHandDetected  bool   `json:"is_hand_detected"`       // El tespit edildi mi
 	IsPlausibleSign bool   `json:"is_plausible_sign"`      // İşaret dili jesti olma potansiyeli var mı
 	QualityScore    int    `json:"quality_score"`          // 0 - 100 arası teknik kalite puanı
-	IsUsable        bool   `json:"is_usable"`              // Veri setine ve hakem onayına girmeye uygun mu
+	IsUsable        bool   `json:"is_usable"`              // Veri setine ve uzman onayına girmeye uygun mu
 	Reasoning       string `json:"reasoning"`              // Türkçe değerlendirme özeti
 	Issues          string `json:"issues,omitempty"`       // Varsa kusurlar (bulanık, karanlık, el kesilmiş vb.)
 	Details         string `json:"details,omitempty"`      // Ek detaylar

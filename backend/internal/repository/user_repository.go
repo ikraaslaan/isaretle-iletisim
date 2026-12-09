@@ -129,7 +129,27 @@ func (r *UserRepository) GetUserByID(ctx context.Context, id string) (*models.Us
 	return user, nil
 }
 
-// GetUsersByRole belirtilen role sahip kullanıcıları listeler
+// GetUserAccessState kimlik doğrulama ara yazılımı için kullanıcının güncel aktiflik, ban ve rol durumunu döner
+func (r *UserRepository) GetUserAccessState(ctx context.Context, id string) (bool, string, models.UserRole, error) {
+	query := `
+	SELECT is_active, COALESCE(blacklist_status, 'none'), role
+	FROM users
+	WHERE id = $1;
+	`
+
+	var isActive bool
+	var blacklistStatus string
+	var role models.UserRole
+	err := r.pool.QueryRow(ctx, query, strings.TrimSpace(id)).Scan(&isActive, &blacklistStatus, &role)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, "", "", nil
+		}
+		return false, "", "", fmt.Errorf("kullanıcı erişim durumu sorgulanamadı: %w", err)
+	}
+
+	return isActive, blacklistStatus, role, nil
+}
 func (r *UserRepository) GetUsersByRole(ctx context.Context, role models.UserRole) ([]models.User, error) {
 	query := `
 	SELECT id, email, password_hash, full_name, role, is_active,

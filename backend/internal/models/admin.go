@@ -2,14 +2,14 @@ package models
 
 import "time"
 
-// CreateRefereeRequest yöneticinin hakem hesabı oluştururken gönderdiği istek gövdesidir
+// CreateRefereeRequest yöneticinin uzman hesabı oluştururken gönderdiği istek gövdesidir
 type CreateRefereeRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
 	FullName string `json:"full_name"`
 }
 
-// RefereeResponse hakem bilgilerini listeleyen güvenli yanıt nesnesidir
+// RefereeResponse uzman bilgilerini listeleyen güvenli yanıt nesnesidir
 type RefereeResponse struct {
 	ID        string    `json:"id"`
 	Email     string    `json:"email"`
@@ -32,7 +32,7 @@ type SystemSettings struct {
 type SignTaskItem struct {
 	SignLabel             string  `json:"sign_label"`
 	ArchivedCount         int     `json:"archived_count"`          // Kalıcı olarak arşive kaydedilmiş veri sayısı (örn: 100 -> 110)
-	IncomingApprovedCount int     `json:"incoming_approved_count"` // Hakemin onayladığı, adminin paketi kaydetmesini bekleyen yeni fotoğraflar (örn: +10)
+	IncomingApprovedCount int     `json:"incoming_approved_count"` // Uzmanın onayladığı, adminin paketi kaydetmesini bekleyen yeni fotoğraflar (örn: +10)
 	ApprovedCount         int     `json:"approved_count"`          // Toplam onaylı (Archived + Incoming)
 	PendingCount          int     `json:"pending_count"`
 	RejectedCount         int     `json:"rejected_count"`
@@ -57,7 +57,7 @@ type UpdateSignSettingRequest struct {
 	IsUrgent    bool   `json:"is_urgent"`
 }
 
-// LockedBatchItem hakem üzerinde kilitli olan kullanıcı paketini temsil eder
+// LockedBatchItem uzman üzerinde kilitli olan kullanıcı paketini temsil eder
 type LockedBatchItem struct {
 	ContributorID   string    `json:"contributor_id"`
 	ContributorName string    `json:"contributor_name"`
@@ -69,7 +69,7 @@ type LockedBatchItem struct {
 	IsOverdue       bool      `json:"is_overdue"`
 }
 
-// RefereePerformanceItem hakem performans, bias (sapma) ve zimmet verilerini içerir
+// RefereePerformanceItem uzman performans, bias (sapma) ve zimmet verilerini içerir
 type RefereePerformanceItem struct {
 	ID              string            `json:"id"`
 	Email           string            `json:"email"`
@@ -88,7 +88,7 @@ type RefereePerformanceItem struct {
 	LockedBatches   []LockedBatchItem `json:"locked_batches"`
 }
 
-// UpdateRefereeStatusRequest hakem yetki dondurma / aktifleştirme isteğidir
+// UpdateRefereeStatusRequest uzman yetki dondurma / aktifleştirme isteğidir
 type UpdateRefereeStatusRequest struct {
 	IsActive bool `json:"is_active"`
 }
