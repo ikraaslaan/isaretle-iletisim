@@ -1,19 +1,29 @@
 <script>
   import { registerUser } from '../services/api.js';
   import { setAuth } from '../stores/auth.js';
+  import KVKKConsentModal from './KVKKConsentModal.svelte';
+
+  const KVKK_VERSION = 'v1.0';
 
   let fullName = '';
   let email = '';
   let password = '';
+  let kvkkAccepted = false;
+  let showKVKKModal = false;
   let loading = false;
   let error = '';
 
   async function handleRegister() {
     error = '';
+    if (!kvkkAccepted) {
+      error = 'Kayıt olabilmek için KVKK Aydınlatma Metni ve Açık Rıza onayını kabul etmelisiniz.';
+      return;
+    }
+
     loading = true;
 
     try {
-      const data = await registerUser(fullName, email, password);
+      const data = await registerUser(fullName, email, password, kvkkAccepted, KVKK_VERSION);
       setAuth(data);
     } catch (err) {
       error = err.message;
@@ -68,11 +78,37 @@
       />
     </div>
 
-    <button type="submit" class="primary-btn" disabled={loading}>
+    <div class="kvkk-check-box">
+      <label class="kvkk-label">
+        <input type="checkbox" bind:checked={kvkkAccepted} />
+        <span>
+          <button
+            type="button"
+            class="kvkk-link-btn"
+            on:click={() => (showKVKKModal = true)}
+          >
+            KVKK Aydınlatma Metni ve Biyometrik Veri Açık Rıza Beyanı ({KVKK_VERSION})
+          </button>'nı okudum; yükleyeceğim el/yüz görüntüsü içeren işaret dili fotoğraf ve videolarının akademik araştırma ve yapay zeka eğitimi amacıyla işlenmesine açık rıza veriyorum.
+        </span>
+      </label>
+    </div>
+
+    <button type="submit" class="primary-btn" disabled={loading || !kvkkAccepted}>
       {loading ? 'Kaydediliyor...' : 'Hesabı Oluştur'}
     </button>
   </form>
 </div>
+
+<KVKKConsentModal
+  open={showKVKKModal}
+  version={KVKK_VERSION}
+  showAcceptButton={true}
+  on:close={() => (showKVKKModal = false)}
+  on:accept={() => {
+    kvkkAccepted = true;
+    showKVKKModal = false;
+  }}
+/>
 
 <style>
   .card {
@@ -154,5 +190,46 @@
   .primary-btn:disabled {
     opacity: 0.6;
     cursor: not-allowed;
+  }
+
+  .kvkk-check-box {
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    padding: 10px 12px;
+    margin-bottom: 16px;
+  }
+
+  .kvkk-label {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    font-size: 12px;
+    font-weight: 500;
+    text-transform: none;
+    letter-spacing: 0;
+    line-height: 1.45;
+    color: #334155;
+    cursor: pointer;
+  }
+
+  .kvkk-label input[type='checkbox'] {
+    margin-top: 2px;
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+
+  .kvkk-link-btn {
+    background: none;
+    border: none;
+    padding: 0;
+    color: #0f172a;
+    font-size: 12px;
+    font-weight: 700;
+    text-decoration: underline;
+    cursor: pointer;
+    text-align: left;
   }
 </style>

@@ -21,17 +21,22 @@
     }
   }
 
+  const showDevQuickFill = import.meta.env.DEV;
+
   function fillAdmin() {
+    if (!import.meta.env.DEV) return;
     email = 'admin1@isaretle.org';
     password = 'AdminPassword123!';
   }
 
   function fillReferee() {
+    if (!import.meta.env.DEV) return;
     email = 'hakem1@isaretle.org';
     password = 'HakemSifre123!';
   }
 
   function fillUser() {
+    if (!import.meta.env.DEV) return;
     email = 'ahmet@example.com';
     password = 'GuvenliSifre123!';
   }
@@ -75,14 +80,16 @@
     </button>
   </form>
 
-  <div class="quick-fill">
-    <span class="quick-label">Örnek Hesaplar:</span>
-    <div class="quick-btns">
-      <button type="button" class="chip-btn" on:click={fillUser}>Katılımcı</button>
-      <button type="button" class="chip-btn" on:click={fillReferee}>Hakem</button>
-      <button type="button" class="chip-btn" on:click={fillAdmin}>Yönetici</button>
+  {#if showDevQuickFill}
+    <div class="quick-fill">
+      <span class="quick-label">Geliştirme Test Hesapları:</span>
+      <div class="quick-btns">
+        <button type="button" class="chip-btn" on:click={fillUser}>Katılımcı</button>
+        <button type="button" class="chip-btn" on:click={fillReferee}>Uzman</button>
+        <button type="button" class="chip-btn" on:click={fillAdmin}>Yönetici</button>
+      </div>
     </div>
-  </div>
+  {/if}
 </div>
 
 <style>

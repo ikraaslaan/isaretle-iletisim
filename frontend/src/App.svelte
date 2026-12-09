@@ -8,7 +8,7 @@
   import UserUpload from './components/UserUpload.svelte';
   import BatchPanel from './components/BatchPanel.svelte';
   import RefereeDashboard from './components/RefereeDashboard.svelte';
-  import { user } from './stores/auth.js';
+  import { user, token } from './stores/auth.js';
 
   let activeTab = 'login'; // 'login' veya 'register'
   let statsComponent;
@@ -28,8 +28,9 @@
 
   function handleRetakeFromBatch(event) {
     const signLabel = event.detail?.signLabel || '';
+    const mediaType = event.detail?.mediaType || 'image';
     if (uploadComponent && typeof uploadComponent.startRetakeForSign === 'function') {
-      uploadComponent.startRetakeForSign(signLabel);
+      uploadComponent.startRetakeForSign(signLabel, mediaType);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   }
@@ -38,7 +39,7 @@
 <main class="app-root">
   <Navbar />
 
-  {#if !$user}
+  {#if !$user || !$token}
     <!-- Giriş Yapılmamışsa: Resmi Giriş ve Kayıt Ekranı -->
     <div class="auth-wrapper">
       <div class="auth-header">
@@ -90,7 +91,7 @@
           on:retake={handleRetakeFromBatch}
         />
       {:else if $user.role === 'referee'}
-        <!-- Hakem Paneli -->
+        <!-- Uzman Paneli -->
         <RefereeDashboard />
       {:else if $user.role === 'admin'}
         <!-- 5 Sekmeli Merkezi Yönetim Paneli -->

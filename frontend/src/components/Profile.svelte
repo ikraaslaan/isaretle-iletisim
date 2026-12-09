@@ -1,21 +1,37 @@
 <script>
   import { onMount } from 'svelte';
-  import { getMe } from '../services/api.js';
+  import { getMe, getKVKKConsentStatus } from '../services/api.js';
   import { user, updateProfile } from '../stores/auth.js';
+  import KVKKConsentModal from './KVKKConsentModal.svelte';
 
   let loading = false;
   let error = '';
+  let kvkkStatus = null;
+  let showKVKKModal = false;
 
   async function loadProfile() {
     loading = true;
     error = '';
     try {
-      const data = await getMe();
+      const [data, consent] = await Promise.all([
+        getMe(),
+        getKVKKConsentStatus().catch(() => null),
+      ]);
       updateProfile(data);
+      kvkkStatus = consent;
     } catch (err) {
       error = err.message;
     } finally {
       loading = false;
+    }
+  }
+
+  function formatConsentDate(iso) {
+    if (!iso) return '';
+    try {
+      return new Date(iso).toLocaleString('tr-TR');
+    } catch {
+      return iso;
     }
   }
 
@@ -58,7 +74,7 @@
             {#if $user.role === 'admin'}
               SİSTEM YÖNETİCİSİ (ADMIN)
             {:else if $user.role === 'referee'}
-              HAKEM (REFEREE)
+              UZMAN (EXPERT)
             {:else}
               VERİ KATILIMCISI (CONTRIBUTOR)
             {/if}
@@ -70,9 +86,35 @@
         <span class="label">Kullanıcı Tanımlayıcı (UUID)</span>
         <code class="uuid">{$user.id}</code>
       </div>
+
+      <div class="info-item">
+        <span class="label">KVKK Açık Rıza Durumu</span>
+        <div class="kvkk-profile-row">
+          {#if kvkkStatus?.accepted}
+            <span class="kvkk-ok-pill">
+              ✓ Onaylandı ({kvkkStatus.required_version})
+            </span>
+            {#if kvkkStatus.accepted_at}
+              <small class="kvkk-date">{formatConsentDate(kvkkStatus.accepted_at)}</small>
+            {/if}
+          {:else}
+            <span class="kvkk-wait-pill">Onay Bekliyor</span>
+          {/if}
+          <button type="button" class="kvkk-view-btn" on:click={() => (showKVKKModal = true)}>
+            Aydınlatma Metnini Görüntüle
+          </button>
+        </div>
+      </div>
     </div>
   {/if}
 </div>
+
+<KVKKConsentModal
+  open={showKVKKModal}
+  version={kvkkStatus?.required_version || 'v1.0'}
+  showAcceptButton={false}
+  on:close={() => (showKVKKModal = false)}
+/>
 
 <style>
   .profile-card {
@@ -205,5 +247,54 @@
     background: #fef2f2;
     border: 1px solid #fecaca;
     color: #991b1b;
+  }
+
+  .kvkk-profile-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .kvkk-ok-pill {
+    display: inline-block;
+    padding: 3px 8px;
+    border-radius: 2px;
+    font-size: 11px;
+    font-weight: 700;
+    background: #f0fdf4;
+    border: 1px solid #bbf7d0;
+    color: #166534;
+  }
+
+  .kvkk-wait-pill {
+    display: inline-block;
+    padding: 3px 8px;
+    border-radius: 2px;
+    font-size: 11px;
+    font-weight: 700;
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    color: #92400e;
+  }
+
+  .kvkk-date {
+    font-size: 11px;
+    color: #64748b;
+  }
+
+  .kvkk-view-btn {
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    color: #334155;
+    padding: 3px 8px;
+    border-radius: 3px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .kvkk-view-btn:hover {
+    background: #f1f5f9;
   }
 </style>
