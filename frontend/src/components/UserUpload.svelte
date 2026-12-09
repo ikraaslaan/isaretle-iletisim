@@ -1,6 +1,14 @@
 <script>
   import { onMount, tick, onDestroy, createEventDispatcher } from 'svelte';
-  import { uploadSubmission, checkPhotoWithAI, searchDictionary } from '../services/api.js';
+  import {
+    uploadSubmission,
+    checkPhotoWithAI,
+    searchDictionary,
+    getKVKKConsentStatus,
+    acceptKVKKConsent,
+  } from '../services/api.js';
+  import VideoCapture from './VideoCapture.svelte';
+  import KVKKConsentModal from './KVKKConsentModal.svelte';
 
   const dispatch = createEventDispatcher();
 
@@ -16,7 +24,48 @@
 
   let signLabel = '';
   let dominantHand = 'right'; // 'right', 'left', 'both'
-  let captureMode = 'camera'; // 'camera' veya 'file'
+  let captureMode = 'camera'; // 'camera', 'file' veya 'video'
+  let videoCaptureComponent;
+
+  // KVKK Açık Rıza Durumu
+  let kvkkLoading = true;
+  let kvkkAccepted = false;
+  let kvkkVersion = 'v1.0';
+  let kvkkCheckBox = false;
+  let kvkkSaving = false;
+  let showKVKKModal = false;
+
+  async function loadKVKKStatus() {
+    kvkkLoading = true;
+    try {
+      const status = await getKVKKConsentStatus();
+      kvkkAccepted = Boolean(status?.accepted);
+      kvkkVersion = status?.required_version || 'v1.0';
+    } catch (err) {
+      kvkkAccepted = false;
+      errorMessage = err.message || 'KVKK onay durumu doğrulanamadı.';
+    } finally {
+      kvkkLoading = false;
+    }
+  }
+
+  async function handleAcceptKVKK() {
+    if (!kvkkCheckBox) {
+      errorMessage = 'Lütfen devam etmek için KVKK açık rıza kutucuğunu işaretleyiniz.';
+      return;
+    }
+    kvkkSaving = true;
+    errorMessage = '';
+    try {
+      const res = await acceptKVKKConsent(kvkkVersion);
+      kvkkAccepted = Boolean(res?.accepted);
+      successMessage = `KVKK Aydınlatma ve Açık Rıza onayınız (${kvkkVersion}) kaydedildi. Artık veri yükleyebilirsiniz.`;
+    } catch (err) {
+      errorMessage = err.message || 'KVKK onayı kaydedilemedi.';
+    } finally {
+      kvkkSaving = false;
+    }
+  }
 
   // Sözlük (temiz_sozluk.json) Seçici State'leri
   const ALPHABET = ['TÜMÜ', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'R', 'S', 'T', 'U', 'V', 'Y', 'Z'];
@@ -134,11 +183,15 @@
     return disabledWordsSet.has(word.trim().toLocaleUpperCase('tr-TR'));
   }
 
+  let dictRequestSeq = 0;
+
   async function loadDictionaryItems(query = dictQuery, letter = activeLetter) {
+    const reqId = ++dictRequestSeq;
     dictLoading = true;
     try {
       try {
         const apiRes = await searchDictionary(query, letter === 'TÜMÜ' ? '' : letter, 100);
+        if (reqId !== dictRequestSeq) return;
         if (apiRes && Array.isArray(apiRes.items)) {
           dictItems = apiRes.items;
           dictTotal = apiRes.total || apiRes.items.length;
@@ -154,13 +207,16 @@
         // Backend yeniden başlatılmamışsa yerel JSON sözlüğünden yükle
       }
       const entries = await ensureLocalDict();
+      if (reqId !== dictRequestSeq) return;
       const res = searchInLocalDict(entries, query, letter, 100);
       dictItems = res.items;
       dictTotal = res.total;
     } catch (err) {
       console.error('Sözlük yükleme hatası:', err);
     } finally {
-      dictLoading = false;
+      if (reqId === dictRequestSeq) {
+        dictLoading = false;
+      }
     }
   }
 
@@ -221,27 +277,39 @@
 
   let cropX = 100;
   let cropY = 50;
-  let cropSize = 220;
-  let cropPercent = 60; // 30 - 95
+  let cropW = 220;
+  let cropH = 220;
+  let cropPercent = 70; // 20 - 100
+  let isCropExpanded = false;
   let isDraggingCrop = false;
   let isResizingCrop = false;
   let dragStartX = 0;
   let dragStartY = 0;
   let initialCropX = 0;
   let initialCropY = 0;
-  let initialCropSize = 0;
+  let initialCropW = 0;
+  let initialCropH = 0;
 
   // Yükleme durumu
   let loading = false;
   let successMessage = '';
   let errorMessage = '';
 
-  // Yumuşak geri sayım bip sesi (isteğe bağlı)
+  // Yumuşak geri sayım bip sesi (tek AudioContext paylaşılır, sızıntı önlenir)
+  let sharedAudioCtx = null;
+  let cropInitTimer = null;
+
   function playBeep(isFinal = false) {
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
-      const ctx = new AudioCtx();
+      if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+        sharedAudioCtx = new AudioCtx();
+      }
+      if (sharedAudioCtx.state === 'suspended') {
+        sharedAudioCtx.resume().catch(() => {});
+      }
+      const ctx = sharedAudioCtx;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
@@ -319,6 +387,9 @@
 
   // Mod değişimi
   function handleModeChange(mode) {
+    if (captureMode === 'video' && mode !== 'video' && videoCaptureComponent?.stopCamera) {
+      videoCaptureComponent.stopCamera();
+    }
     captureMode = mode;
     resetCapture();
     if (mode === 'camera') {
@@ -360,7 +431,7 @@
     isCountingDown = false;
   }
 
-  // Kameradan anlık kareyi al
+  // Kameradan anlık kareyi al (VideoCapture ile tutarlı olarak gerçek el yönünü korur - aynalamaz)
   function captureSnapshot() {
     if (!videoElement || !canvasElement) return;
 
@@ -371,16 +442,14 @@
     canvasElement.height = height;
     const ctx = canvasElement.getContext('2d');
 
-    // Ekranda görünen ayna görüntüsüyle birebir aynı olması için yatay çevirerek çiz
-    ctx.save();
-    ctx.translate(width, 0);
-    ctx.scale(-1, 1);
     ctx.drawImage(videoElement, 0, 0, width, height);
-    ctx.restore();
 
     canvasElement.toBlob(
       (blob) => {
         if (blob) {
+          if (previewUrl) {
+            URL.revokeObjectURL(previewUrl);
+          }
           capturedBlob = blob;
           previewUrl = URL.createObjectURL(blob);
           showWarningConfirm = false;
@@ -397,10 +466,19 @@
     );
   }
 
-  // Dosya seçimi
-  function handleFileSelect(e) {
-    const file = e.target.files?.[0];
+  function applySelectedImageFile(file) {
     if (!file) return;
+    errorMessage = '';
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    if (!allowedTypes.includes(file.type) && !['jpg', 'jpeg', 'png', 'webp'].includes(ext)) {
+      errorMessage = 'Yalnızca JPG, PNG veya WebP formatında fotoğraf yükleyebilirsiniz.';
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      errorMessage = 'Fotoğraf boyutu en fazla 10 MB olabilir.';
+      return;
+    }
 
     selectedFile = file;
     if (previewUrl) {
@@ -416,34 +494,134 @@
     }
   }
 
-  // Fotoğraf yüklendiğinde kırpma alanını başlat
+  // Dosya seçimi
+  function handleFileSelect(e) {
+    const file = e.target.files?.[0];
+    applySelectedImageFile(file);
+  }
+
+  // Sürükle-bırak dosya seçimi
+  function handleFileDrop(e) {
+    const file = e.dataTransfer?.files?.[0];
+    applySelectedImageFile(file);
+  }
+
+  // object-fit: contain ile çizilen görselin kapsayıcı içindeki gerçek dikdörtgenini (letterbox hariç) hesapla
+  function getImageDisplayRect(img, containerRect) {
+    const natW = img?.naturalWidth || 0;
+    const natH = img?.naturalHeight || 0;
+    if (!natW || !natH || !containerRect || !containerRect.width || !containerRect.height) {
+      return {
+        offsetX: 0,
+        offsetY: 0,
+        renderW: containerRect?.width || 0,
+        renderH: containerRect?.height || 0,
+        scale: 1,
+      };
+    }
+    const containerRatio = containerRect.width / containerRect.height;
+    const imgRatio = natW / natH;
+    let renderW, renderH, offsetX, offsetY;
+    if (imgRatio > containerRatio) {
+      renderW = containerRect.width;
+      renderH = containerRect.width / imgRatio;
+      offsetX = 0;
+      offsetY = (containerRect.height - renderH) / 2;
+    } else {
+      renderH = containerRect.height;
+      renderW = containerRect.height * imgRatio;
+      offsetX = (containerRect.width - renderW) / 2;
+      offsetY = 0;
+    }
+    return { offsetX, offsetY, renderW, renderH, scale: natW / renderW };
+  }
+
+  // Fotoğraf yüklendiğinde kırpma alanını gerçek görsel sınırlarına göre başlat
   function initCropBox() {
     if (!cropContainer) return;
     const rect = cropContainer.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
 
-    const minDim = Math.min(rect.width, rect.height);
-    cropSize = Math.round((cropPercent / 100) * minDim);
-    cropX = Math.round((rect.width - cropSize) / 2);
-    cropY = Math.round((rect.height - cropSize) / 2);
+    const disp = getImageDisplayRect(previewImageElement, rect);
+    const ratio = cropPercent / 100;
+    cropW = Math.max(60, Math.round(disp.renderW * ratio));
+    cropH = Math.max(60, Math.round(disp.renderH * ratio));
+    cropX = Math.round(disp.offsetX + (disp.renderW - cropW) / 2);
+    cropY = Math.round(disp.offsetY + (disp.renderH - cropH) / 2);
 
-    setTimeout(updateCropThumbnail, 60);
+    if (cropInitTimer) clearTimeout(cropInitTimer);
+    cropInitTimer = setTimeout(updateCropThumbnail, 60);
   }
 
-  // Boyut kaydırıcısı
+  // Tüm fotoğrafı (%100) tek tıkla seç
+  function selectFullImageCrop() {
+    if (!cropContainer) return;
+    const rect = cropContainer.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+    const disp = getImageDisplayRect(previewImageElement, rect);
+    cropPercent = 100;
+    cropX = Math.round(disp.offsetX);
+    cropY = Math.round(disp.offsetY);
+    cropW = Math.round(disp.renderW);
+    cropH = Math.round(disp.renderH);
+    updateCropThumbnail();
+  }
+
+  // Kırpma alanını tam ekrana büyüt / normal boyuta döndür (seçili oranı koruyarak)
+  async function toggleCropExpand() {
+    let norm = null;
+    if (cropContainer && previewImageElement) {
+      const oldRect = cropContainer.getBoundingClientRect();
+      const oldDisp = getImageDisplayRect(previewImageElement, oldRect);
+      if (oldDisp.renderW > 0 && oldDisp.renderH > 0) {
+        norm = {
+          x: (cropX - oldDisp.offsetX) / oldDisp.renderW,
+          y: (cropY - oldDisp.offsetY) / oldDisp.renderH,
+          w: cropW / oldDisp.renderW,
+          h: cropH / oldDisp.renderH,
+        };
+      }
+    }
+    isCropExpanded = !isCropExpanded;
+    await tick();
+    if (cropContainer && previewImageElement) {
+      const newRect = cropContainer.getBoundingClientRect();
+      const newDisp = getImageDisplayRect(previewImageElement, newRect);
+      if (norm && newDisp.renderW > 0 && newDisp.renderH > 0) {
+        cropW = Math.max(60, Math.min(Math.round(newDisp.renderW), Math.round(norm.w * newDisp.renderW)));
+        cropH = Math.max(60, Math.min(Math.round(newDisp.renderH), Math.round(norm.h * newDisp.renderH)));
+        cropX = Math.max(
+          Math.round(newDisp.offsetX),
+          Math.min(Math.round(newDisp.offsetX + newDisp.renderW - cropW), Math.round(newDisp.offsetX + norm.x * newDisp.renderW))
+        );
+        cropY = Math.max(
+          Math.round(newDisp.offsetY),
+          Math.min(Math.round(newDisp.offsetY + newDisp.renderH - cropH), Math.round(newDisp.offsetY + norm.y * newDisp.renderH))
+        );
+        updateCropThumbnail();
+      } else {
+        initCropBox();
+      }
+    }
+  }
+
+  // Boyut kaydırıcısı (%20 - %100; %100 tüm fotoğrafı kaplar)
   function handleCropSliderChange(e) {
     cropPercent = parseInt(e.target.value, 10);
     if (!cropContainer) return;
     const rect = cropContainer.getBoundingClientRect();
-    const minDim = Math.min(rect.width, rect.height);
-    const newSize = Math.round((cropPercent / 100) * minDim);
+    const disp = getImageDisplayRect(previewImageElement, rect);
+    const ratio = cropPercent / 100;
+    const newW = Math.max(60, Math.round(disp.renderW * ratio));
+    const newH = Math.max(60, Math.round(disp.renderH * ratio));
 
-    const centerX = cropX + cropSize / 2;
-    const centerY = cropY + cropSize / 2;
+    const centerX = cropX + cropW / 2;
+    const centerY = cropY + cropH / 2;
 
-    cropSize = newSize;
-    cropX = Math.max(0, Math.min(rect.width - cropSize, Math.round(centerX - cropSize / 2)));
-    cropY = Math.max(0, Math.min(rect.height - cropSize, Math.round(centerY - cropSize / 2)));
+    cropW = newW;
+    cropH = newH;
+    cropX = Math.max(disp.offsetX, Math.min(disp.offsetX + disp.renderW - cropW, Math.round(centerX - cropW / 2)));
+    cropY = Math.max(disp.offsetY, Math.min(disp.offsetY + disp.renderH - cropH, Math.round(centerY - cropH / 2)));
 
     updateCropThumbnail();
   }
@@ -452,8 +630,9 @@
   function centerCropBox() {
     if (!cropContainer) return;
     const rect = cropContainer.getBoundingClientRect();
-    cropX = Math.round((rect.width - cropSize) / 2);
-    cropY = Math.round((rect.height - cropSize) / 2);
+    const disp = getImageDisplayRect(previewImageElement, rect);
+    cropX = Math.round(disp.offsetX + (disp.renderW - cropW) / 2);
+    cropY = Math.round(disp.offsetY + (disp.renderH - cropH) / 2);
     updateCropThumbnail();
   }
 
@@ -470,13 +649,14 @@
     }
   }
 
-  // Yeniden boyutlandırma başlangıcı (sağ alt köşe)
+  // Yeniden boyutlandırma başlangıcı (sağ alt köşe - serbest yatay ve dikey büyütme)
   function startCropResize(e) {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     isResizingCrop = true;
     dragStartX = e.clientX;
     dragStartY = e.clientY;
-    initialCropSize = cropSize;
+    initialCropW = cropW;
+    initialCropH = cropH;
     if (e.target && e.target.setPointerCapture) {
       try { e.target.setPointerCapture(e.pointerId); } catch (_) {}
     }
@@ -488,21 +668,25 @@
     if (!cropContainer) return;
 
     const rect = cropContainer.getBoundingClientRect();
+    const disp = getImageDisplayRect(previewImageElement, rect);
 
     if (isDraggingCrop) {
       const dx = e.clientX - dragStartX;
       const dy = e.clientY - dragStartY;
-      cropX = Math.max(0, Math.min(rect.width - cropSize, initialCropX + dx));
-      cropY = Math.max(0, Math.min(rect.height - cropSize, initialCropY + dy));
+      cropX = Math.max(disp.offsetX, Math.min(disp.offsetX + disp.renderW - cropW, initialCropX + dx));
+      cropY = Math.max(disp.offsetY, Math.min(disp.offsetY + disp.renderH - cropH, initialCropY + dy));
       updateCropThumbnail();
     } else if (isResizingCrop) {
-      const delta = Math.max(e.clientX - dragStartX, e.clientY - dragStartY);
+      const dx = e.clientX - dragStartX;
+      const dy = e.clientY - dragStartY;
       const minSize = 60;
-      const maxSize = Math.min(rect.width - cropX, rect.height - cropY);
-      cropSize = Math.max(minSize, Math.min(maxSize, initialCropSize + delta));
-      const minDim = Math.min(rect.width, rect.height);
-      if (minDim > 0) {
-        cropPercent = Math.round((cropSize / minDim) * 100);
+      const maxW = Math.max(minSize, disp.offsetX + disp.renderW - cropX);
+      const maxH = Math.max(minSize, disp.offsetY + disp.renderH - cropY);
+      cropW = Math.max(minSize, Math.min(maxW, Math.round(initialCropW + dx)));
+      cropH = Math.max(minSize, Math.min(maxH, Math.round(initialCropH + dy)));
+      if (disp.renderW > 0 && disp.renderH > 0) {
+        const pct = Math.round(((cropW / disp.renderW + cropH / disp.renderH) / 2) * 100);
+        cropPercent = Math.min(100, Math.max(20, pct));
       }
       updateCropThumbnail();
     }
@@ -515,7 +699,7 @@
     updateCropThumbnail();
   }
 
-  // Küçük önizleme karesini çiz
+  // Küçük önizleme karesini en-boy oranını bozmadan çiz
   function updateCropThumbnail() {
     if (!previewUrl || !cropPreviewCanvas || !cropContainer) return;
     const img = previewImageElement;
@@ -524,21 +708,24 @@
     const rect = cropContainer.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
 
-    const scaleX = img.naturalWidth / rect.width;
-    const scaleY = img.naturalHeight / rect.height;
-
-    const sx = Math.max(0, cropX * scaleX);
-    const sy = Math.max(0, cropY * scaleY);
-    const sWidth = Math.min(img.naturalWidth - sx, cropSize * scaleX);
-    const sHeight = Math.min(img.naturalHeight - sy, cropSize * scaleY);
-    const sSize = Math.min(sWidth, sHeight);
+    const disp = getImageDisplayRect(img, rect);
+    const sx = Math.max(0, (cropX - disp.offsetX) * disp.scale);
+    const sy = Math.max(0, (cropY - disp.offsetY) * disp.scale);
+    const sW = Math.max(1, Math.min(cropW * disp.scale, img.naturalWidth - sx));
+    const sH = Math.max(1, Math.min(cropH * disp.scale, img.naturalHeight - sy));
 
     const ctx = cropPreviewCanvas.getContext('2d');
-    ctx.clearRect(0, 0, 128, 128);
-    ctx.drawImage(img, sx, sy, sSize, sSize, 0, 0, 128, 128);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, 128, 128);
+    const fitScale = Math.min(128 / sW, 128 / sH);
+    const drawW = sW * fitScale;
+    const drawH = sH * fitScale;
+    const drawX = (128 - drawW) / 2;
+    const drawY = (128 - drawH) / 2;
+    ctx.drawImage(img, sx, sy, sW, sH, drawX, drawY, drawW, drawH);
   }
 
-  // Kırpılmış kareyi dosya (File) olarak üret
+  // Kırpılmış alanı oranını koruyarak dosya (File) olarak üret
   async function getCroppedFile() {
     return new Promise((resolve, reject) => {
       const raw = captureMode === 'camera' ? capturedBlob : selectedFile;
@@ -555,22 +742,23 @@
           return;
         }
 
-        const scaleX = img.naturalWidth / rect.width;
-        const scaleY = img.naturalHeight / rect.height;
+        const disp = getImageDisplayRect(img, rect);
+        const sx = Math.max(0, (cropX - disp.offsetX) * disp.scale);
+        const sy = Math.max(0, (cropY - disp.offsetY) * disp.scale);
+        const sW = Math.max(1, Math.min(cropW * disp.scale, img.naturalWidth - sx));
+        const sH = Math.max(1, Math.min(cropH * disp.scale, img.naturalHeight - sy));
 
-        const sx = Math.max(0, cropX * scaleX);
-        const sy = Math.max(0, cropY * scaleY);
-        const sWidth = Math.min(img.naturalWidth - sx, cropSize * scaleX);
-        const sHeight = Math.min(img.naturalHeight - sy, cropSize * scaleY);
-        const sSquare = Math.min(sWidth, sHeight);
+        const maxEdge = 768;
+        const scaleOut = Math.min(1, maxEdge / Math.max(sW, sH));
+        const outW = Math.max(128, Math.round(sW * scaleOut));
+        const outH = Math.max(128, Math.round(sH * scaleOut));
 
-        const targetDim = 512;
         const canvas = document.createElement('canvas');
-        canvas.width = targetDim;
-        canvas.height = targetDim;
+        canvas.width = outW;
+        canvas.height = outH;
         const ctx = canvas.getContext('2d');
 
-        ctx.drawImage(img, sx, sy, sSquare, sSquare, 0, 0, targetDim, targetDim);
+        ctx.drawImage(img, sx, sy, sW, sH, 0, 0, outW, outH);
 
         canvas.toBlob(
           (blob) => {
@@ -605,6 +793,7 @@
     showWarningConfirm = false;
     isDraggingCrop = false;
     isResizingCrop = false;
+    isCropExpanded = false;
     cancelCountdown();
 
     if (captureMode === 'camera' && cameraActive && videoElement && mediaStream) {
@@ -622,14 +811,35 @@
     }
   }
 
-  export function startRetakeForSign(label) {
+  export async function startRetakeForSign(label, mediaType = 'image') {
     signLabel = label || '';
     dictOpen = !signLabel;
     errorMessage = '';
+    if (mediaType === 'video') {
+      stopCamera();
+      captureMode = 'video';
+      successMessage = `"${signLabel}" işareti için yeni video çekebilirsiniz.`;
+      await tick();
+      if (videoCaptureComponent?.startCamera) {
+        videoCaptureComponent.startCamera();
+      }
+      return;
+    }
     successMessage = `"${signLabel}" işareti için yeni fotoğraf çekebilirsiniz.`;
     captureMode = 'camera';
     resetCapture();
     startCamera();
+  }
+
+  function handleVideoUploaded(event) {
+    const currentLabel = event?.detail?.signLabel || signLabel.trim();
+    errorMessage = '';
+    successMessage = `"${currentLabel}" videosu aktif pakete eklendi.`;
+    signLabel = '';
+    dictQuery = '';
+    dictOpen = false;
+    loadDictionaryItems('', activeLetter);
+    dispatch('uploaded');
   }
 
   // Pakete ekleme butonu tıklandığında: Sadece el karesi kırpılır, taslak pakete kaydedilir ve AI arka planda kuyruğa alınır
@@ -674,6 +884,7 @@
   }
 
   onMount(() => {
+    loadKVKKStatus();
     loadDictionaryItems('', 'TÜMÜ');
   });
 
@@ -682,11 +893,19 @@
     if (searchDebounceTimer) {
       clearTimeout(searchDebounceTimer);
     }
+    if (cropInitTimer) {
+      clearTimeout(cropInitTimer);
+    }
+    if (sharedAudioCtx && sharedAudioCtx.state !== 'closed') {
+      sharedAudioCtx.close().catch(() => {});
+    }
     if (previewUrl) {
       URL.revokeObjectURL(previewUrl);
     }
   });
 </script>
+
+<svelte:window on:keydown={(e) => isCropExpanded && e.key === 'Escape' && toggleCropExpand()} />
 
 <div class="upload-card">
   <div class="card-header">
@@ -702,14 +921,21 @@
       </p>
     </div>
 
-    {#if !isLimitReached}
+    {#if !isLimitReached && kvkkAccepted}
       <div class="mode-toggle">
         <button
           type="button"
           class="mode-btn {captureMode === 'camera' ? 'active' : ''}"
           on:click={() => handleModeChange('camera')}
         >
-          Kamera İle Çek
+          Fotoğraf Çek
+        </button>
+        <button
+          type="button"
+          class="mode-btn {captureMode === 'video' ? 'active' : ''}"
+          on:click={() => handleModeChange('video')}
+        >
+          🎥 Video Çek
         </button>
         <button
           type="button"
@@ -734,7 +960,48 @@
     </div>
   {/if}
 
-  {#if isLimitReached}
+  {#if kvkkLoading}
+    <div class="limit-box">
+      <div class="limit-content">
+        <h4>KVKK Açık Rıza Durumu Kontrol Ediliyor...</h4>
+        <p>Lütfen bekleyiniz.</p>
+      </div>
+    </div>
+  {:else if !kvkkAccepted}
+    <div class="kvkk-gate-box">
+      <div class="kvkk-gate-head">
+        <span class="kvkk-gate-pill">6698 SAYILI KVKK • AÇIK RIZA GEREKLİ</span>
+        <h4>Veri Yüklemeden Önce KVKK Açık Rıza Onayı Gerekmektedir</h4>
+        <p>
+          İşaret dili fotoğraf ve videoları el/yüz görüntüsü içerdiğinden kişisel ve biyometrik veri niteliği taşıyabilir.
+          Kayıt yükleyebilmek için Aydınlatma Metni'ni inceleyip açık rıza onayınızı vermeniz zorunludur (onayınız sürüm ve tarih bilgisiyle kayıt altına alınır).
+        </p>
+      </div>
+
+      <label class="kvkk-gate-check">
+        <input type="checkbox" bind:checked={kvkkCheckBox} />
+        <span>
+          <button type="button" class="kvkk-inline-link" on:click={() => (showKVKKModal = true)}>
+            KVKK Aydınlatma Metni ve Biyometrik Veri Açık Rıza Beyanı ({kvkkVersion})
+          </button>'nı okudum; yükleyeceğim fotoğraf ve videoların Türk İşaret Dili akademik araştırma ve yapay zeka veri seti geliştirme amacıyla işlenmesine açık rıza veriyorum.
+        </span>
+      </label>
+
+      <div class="kvkk-gate-actions">
+        <button type="button" class="kvkk-read-btn" on:click={() => (showKVKKModal = true)}>
+          Metni Oku
+        </button>
+        <button
+          type="button"
+          class="kvkk-confirm-btn"
+          disabled={kvkkSaving || !kvkkCheckBox}
+          on:click={handleAcceptKVKK}
+        >
+          {kvkkSaving ? 'Onay Kaydediliyor...' : 'Onayla ve Veri Yüklemeye Başla'}
+        </button>
+      </div>
+    </div>
+  {:else if isLimitReached}
     <div class="limit-box">
       <div class="limit-content">
         <h4>Paket Kapasitesi Doldu (12 / 12)</h4>
@@ -742,20 +1009,36 @@
           Mevcut paketinizde azami <strong>12 adet fotoğraf</strong> sınırına ulaşıldı.
         </p>
         <span class="limit-desc">
-          Yeni paket ancak hakem mevcut paketinizi değerlendirdikten sonra açılacaktır. Henüz göndermediyseniz aşağıdaki paket dosyasından "Paketi Hakeme Gönder" butonuna basınız.
+          Yeni paket ancak uzman mevcut paketinizi değerlendirdikten sonra açılacaktır. Henüz göndermediyseniz aşağıdaki paket dosyasından "Paketi Uzmana Gönder" butonuna basınız.
         </span>
       </div>
     </div>
   {:else}
     <form on:submit|preventDefault={handleSubmit} class="form">
-      <!-- 1. Adım: Kamera / Dosya Çekimi ve Kırpma Alanı -->
+      <!-- 1. Adım: Kamera / Video / Dosya Çekimi ve Kırpma Alanı -->
       <div class="capture-area">
         <canvas bind:this={canvasElement} style="display: none;"></canvas>
 
-        {#if previewUrl}
-          <div class="cropper-wrapper">
+        {#if captureMode === 'video'}
+          <VideoCapture
+            bind:this={videoCaptureComponent}
+            {signLabel}
+            {dominantHand}
+            disabled={isLimitReached}
+            on:uploaded={handleVideoUploaded}
+          />
+        {:else if previewUrl}
+          <div class="cropper-wrapper {isCropExpanded ? 'expanded' : ''}">
+            {#if isCropExpanded}
+              <div class="crop-expand-bar">
+                <strong>Geniş Kırpma Görünümü</strong>
+                <button type="button" class="btn btn-sm-outline" on:click={toggleCropExpand}>
+                  ✕ Normal Görünüme Dön
+                </button>
+              </div>
+            {/if}
             <div
-              class="crop-container"
+              class="crop-container {isCropExpanded ? 'expanded' : ''}"
               role="region"
               aria-label="El işareti kırpma alanı"
               bind:this={cropContainer}
@@ -774,8 +1057,8 @@
               <div
                 class="crop-box"
                 role="group"
-                aria-label="El odak alanı karesi"
-                style="left: {cropX}px; top: {cropY}px; width: {cropSize}px; height: {cropSize}px;"
+                aria-label="Kırpma seçim çerçevesi"
+                style="left: {cropX}px; top: {cropY}px; width: {cropW}px; height: {cropH}px;"
                 on:pointerdown={startCropDrag}
               >
                 <div class="crop-grid">
@@ -790,17 +1073,17 @@
                   class="crop-resize-handle"
                   role="slider"
                   tabindex="0"
-                  aria-label="Kare boyutunu ayarla"
+                  aria-label="Kırpma alanını serbestçe büyüt veya küçült"
                   aria-valuenow={cropPercent}
-                  aria-valuemin="30"
-                  aria-valuemax="95"
-                  on:pointerdown={startCropResize}
-                  title="Kare boyutunu ayarlamak için sürükleyiniz"
+                  aria-valuemin="20"
+                  aria-valuemax="100"
+                  on:pointerdown|stopPropagation={startCropResize}
+                  title="Sağ alt köşeden sürükleyerek alanı komple büyütebilirsiniz"
                 ></div>
               </div>
             </div>
 
-            <div class="crop-toolbar">
+            <div class="crop-toolbar {isCropExpanded ? 'expanded' : ''}">
               <div class="crop-preview-col">
                 <span class="toolbar-label">Önizleme:</span>
                 <div class="crop-thumb-frame">
@@ -814,14 +1097,20 @@
                   <input
                     id="crop-slider"
                     type="range"
-                    min="30"
-                    max="95"
+                    min="20"
+                    max="100"
                     bind:value={cropPercent}
                     on:input={handleCropSliderChange}
                     class="crop-range-slider"
                   />
                 </div>
                 <div class="tool-btns-row">
+                  <button type="button" class="btn btn-sm-primary" on:click={selectFullImageCrop}>
+                    Tüm Fotoğrafı Seç (%100)
+                  </button>
+                  <button type="button" class="btn btn-sm-outline" on:click={toggleCropExpand}>
+                    {isCropExpanded ? 'Küçült' : '⛶ Alanı Büyüt'}
+                  </button>
                   <button type="button" class="btn btn-sm-outline" on:click={centerCropBox}>
                     Ortala
                   </button>
@@ -830,7 +1119,7 @@
                   </button>
                 </div>
                 <p class="crop-hint">
-                  Çerçeveyi el işaretinin üzerine getiriniz. Yalnızca bu kare veri setine aktarılacaktır.
+                  Sağ alt köşeden sürükleyerek veya "Tüm Fotoğrafı Seç (%100)" ile tüm fotoğrafı seçebilirsiniz.
                 </p>
               </div>
             </div>
@@ -903,9 +1192,13 @@
               </div>
             {/if}
           </div>
-        {:else if !previewUrl}
+        {:else if captureMode === 'file' && !previewUrl}
           <div class="file-wrapper">
-            <label class="file-dropzone">
+            <label
+              class="file-dropzone"
+              on:dragover|preventDefault
+              on:drop|preventDefault={handleFileDrop}
+            >
               <input
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
@@ -1110,34 +1403,47 @@
         </div>
       </div>
 
-      <div class="submit-action">
-        {#if previewUrl}
-          <button
-            type="button"
-            class="btn retake-alt-btn"
-            on:click={handleRetake}
-            disabled={loading}
-          >
-            İptal ve Yeniden Çek
-          </button>
-        {/if}
-        <button
-          type="submit"
-          class="btn submit-btn"
-          disabled={loading || (!capturedBlob && !selectedFile) || !signLabel}
-        >
-          {#if loading}
-            Pakete Ekleniyor...
-          {:else if !signLabel && (capturedBlob || selectedFile)}
-            Önce Sözlükten Etiket Seçiniz
-          {:else}
-            Pakete Ekle
+      {#if captureMode !== 'video'}
+        <div class="submit-action">
+          {#if previewUrl}
+            <button
+              type="button"
+              class="btn retake-alt-btn"
+              on:click={handleRetake}
+              disabled={loading}
+            >
+              İptal ve Yeniden Çek
+            </button>
           {/if}
-        </button>
-      </div>
+          <button
+            type="submit"
+            class="btn submit-btn"
+            disabled={loading || (!capturedBlob && !selectedFile) || !signLabel}
+          >
+            {#if loading}
+              Pakete Ekleniyor...
+            {:else if !signLabel && (capturedBlob || selectedFile)}
+              Önce Sözlükten Etiket Seçiniz
+            {:else}
+              Pakete Ekle
+            {/if}
+          </button>
+        </div>
+      {/if}
     </form>
   {/if}
 </div>
+
+<KVKKConsentModal
+  open={showKVKKModal}
+  version={kvkkVersion}
+  showAcceptButton={!kvkkAccepted}
+  on:close={() => (showKVKKModal = false)}
+  on:accept={() => {
+    kvkkCheckBox = true;
+    showKVKKModal = false;
+  }}
+/>
 
 <style>
   .upload-card {
@@ -1466,6 +1772,26 @@
     padding: 12px;
   }
 
+  .cropper-wrapper.expanded {
+    position: fixed;
+    inset: 0;
+    z-index: 2100;
+    background: rgba(15, 23, 42, 0.92);
+    padding: 20px;
+    justify-content: center;
+    overflow-y: auto;
+  }
+
+  .crop-expand-bar {
+    width: 100%;
+    max-width: 1080px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    color: #ffffff;
+    font-size: 14px;
+  }
+
   .crop-container {
     position: relative;
     width: 100%;
@@ -1476,6 +1802,34 @@
     overflow: hidden;
     user-select: none;
     touch-action: none;
+  }
+
+  .crop-container.expanded {
+    max-width: 1080px;
+    max-height: 68vh;
+    aspect-ratio: 16 / 9;
+  }
+
+  .crop-toolbar.expanded {
+    max-width: 1080px;
+    background: #ffffff;
+    padding: 12px 16px;
+    border-radius: 6px;
+  }
+
+  .btn-sm-primary {
+    background: #0f172a;
+    color: #ffffff;
+    border: 1px solid #0f172a;
+    padding: 6px 12px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .btn-sm-primary:hover {
+    background: #1e293b;
   }
 
   .crop-base-img {
@@ -1528,12 +1882,13 @@
 
   .crop-resize-handle {
     position: absolute;
-    right: -6px;
-    bottom: -6px;
-    width: 14px;
-    height: 14px;
+    right: -7px;
+    bottom: -7px;
+    width: 18px;
+    height: 18px;
     background: #ffffff;
     border: 2px solid #0f172a;
+    border-radius: 2px;
     cursor: nwse-resize;
     touch-action: none;
     z-index: 10;
@@ -2126,5 +2481,118 @@
     background: #0f172a;
     color: #ffffff;
     border-color: #0f172a;
+  }
+
+  .kvkk-gate-box {
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-left: 4px solid #0f172a;
+    border-radius: 4px;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .kvkk-gate-pill {
+    display: inline-block;
+    background: #0f172a;
+    color: #93c5fd;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    padding: 3px 8px;
+    border-radius: 3px;
+    margin-bottom: 8px;
+  }
+
+  .kvkk-gate-head h4 {
+    margin: 0 0 6px;
+    font-size: 15px;
+    font-weight: 700;
+    color: #0f172a;
+  }
+
+  .kvkk-gate-head p {
+    margin: 0;
+    font-size: 13px;
+    color: #475569;
+    line-height: 1.5;
+  }
+
+  .kvkk-gate-check {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    padding: 12px 14px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: #1e293b;
+    cursor: pointer;
+  }
+
+  .kvkk-gate-check input[type='checkbox'] {
+    margin-top: 3px;
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+
+  .kvkk-inline-link {
+    background: none;
+    border: none;
+    padding: 0;
+    color: #0f172a;
+    font-size: 12.5px;
+    font-weight: 700;
+    text-decoration: underline;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .kvkk-gate-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .kvkk-read-btn {
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    color: #334155;
+    padding: 9px 16px;
+    border-radius: 4px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .kvkk-read-btn:hover {
+    background: #f1f5f9;
+  }
+
+  .kvkk-confirm-btn {
+    background: #0f172a;
+    border: 1px solid #0f172a;
+    color: #ffffff;
+    padding: 9px 18px;
+    border-radius: 4px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .kvkk-confirm-btn:hover:not(:disabled) {
+    background: #1e293b;
+  }
+
+  .kvkk-confirm-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
 </style>

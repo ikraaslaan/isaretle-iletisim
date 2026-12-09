@@ -1,4 +1,6 @@
-const API_BASE = '/api';
+import { logout } from '../stores/auth.js';
+
+const API_BASE = import.meta.env.VITE_API_BASE || '/api';
 
 async function request(endpoint, options = {}) {
   const token = localStorage.getItem('token');
@@ -19,6 +21,9 @@ async function request(endpoint, options = {}) {
   const data = await response.json().catch(() => null);
 
   if (!response.ok) {
+    if (response.status === 401 && token && !endpoint.startsWith('/auth/login') && !endpoint.startsWith('/auth/register')) {
+      logout();
+    }
     const errorMsg = data?.detail || 'Sunucu ile iletişim kurulurken bir hata oluştu.';
     throw new Error(errorMsg);
   }
@@ -26,11 +31,17 @@ async function request(endpoint, options = {}) {
   return data;
 }
 
-// 1. Yeni Kullanıcı Kaydı
-export function registerUser(fullName, email, password) {
+// 1. Yeni Kullanıcı Kaydı (KVKK açık rıza onayı zorunlu)
+export function registerUser(fullName, email, password, kvkkAccepted = false, kvkkVersion = 'v1.0') {
   return request('/auth/register', {
     method: 'POST',
-    body: JSON.stringify({ full_name: fullName, email, password }),
+    body: JSON.stringify({
+      full_name: fullName,
+      email,
+      password,
+      kvkk_accepted: Boolean(kvkkAccepted),
+      kvkk_version: kvkkVersion,
+    }),
   });
 }
 
@@ -47,7 +58,20 @@ export function getMe() {
   return request('/auth/me', { method: 'GET' });
 }
 
-// 4. Yönetici - Hakem Oluştur
+// 3.b KVKK Açık Rıza Durumu
+export function getKVKKConsentStatus() {
+  return request('/consent/status', { method: 'GET' });
+}
+
+// 3.c KVKK Açık Rıza Onayı Kaydet
+export function acceptKVKKConsent(version = 'v1.0') {
+  return request('/consent/accept', {
+    method: 'POST',
+    body: JSON.stringify({ accepted: true, consent_version: version }),
+  });
+}
+
+// 4. Yönetici - Uzman Oluştur
 export function createReferee(fullName, email, password) {
   return request('/admin/referees', {
     method: 'POST',
@@ -55,7 +79,7 @@ export function createReferee(fullName, email, password) {
   });
 }
 
-// 5. Yönetici - Hakemleri Listele
+// 5. Yönetici - Uzmanları Listele
 export function listReferees() {
   return request('/admin/referees', { method: 'GET' });
 }
@@ -88,7 +112,7 @@ export function updateAdminWordSetting(signLabel, targetQuota, isDisabled, isUrg
   });
 }
 
-// 5.e Yönetici - 3. Sekme: Hakem Yetki Durumu Dondur/Aktifleştir
+// 5.e Yönetici - 3. Sekme: Uzman Yetki Durumu Dondur/Aktifleştir
 export function updateRefereeStatus(refereeId, isActive) {
   return request(`/admin/referees/${refereeId}/status`, {
     method: 'PATCH',
@@ -175,6 +199,9 @@ export async function exportAdminDataset(format = 'zip', { signLabel = '', statu
   });
 
   if (!response.ok) {
+    if (response.status === 401 && token) {
+      logout();
+    }
     const errData = await response.json().catch(() => null);
     throw new Error(errData?.detail || 'Veri seti dışa aktarılırken hata oluştu.');
   }
@@ -183,12 +210,12 @@ export async function exportAdminDataset(format = 'zip', { signLabel = '', statu
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  const labelPrefix = signLabel ? `${signLabel}_` : '';
-  a.download = `tid_${labelPrefix}arsiv_${new Date().toISOString().slice(0, 10)}.${format}`;
+  const safeLabel = signLabel ? `${signLabel.replace(/[^a-zA-Z0-9çğıöşüÇĞİÖŞÜ_-]+/g, '_')}_` : '';
+  a.download = `tid_${safeLabel}arsiv_${new Date().toISOString().slice(0, 10)}.${format}`;
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // 6. Yapay Zeka Ön Kontrol (isteğe bağlı)
@@ -204,9 +231,31 @@ export function uploadSubmission(signLabel, imageFile, aiResult = null, dominant
   const formData = new FormData();
   formData.append('sign_label', signLabel);
   formData.append('dominant_hand', dominantHand || 'right');
+  formData.append('media_type', 'image');
   formData.append('image', imageFile);
   if (aiResult) {
     formData.append('ai_result', JSON.stringify(aiResult));
+  }
+  return request('/submissions', { method: 'POST', body: formData });
+}
+
+// 7.b Video Yükleme (Taslak Pakete + AI ön kontrol için 3 örnek kare)
+export function uploadVideoSubmission(signLabel, videoFile, thumbnailFile = null, durationMs = 0, dominantHand = 'right', aiFrames = []) {
+  const formData = new FormData();
+  formData.append('sign_label', signLabel);
+  formData.append('dominant_hand', dominantHand || 'right');
+  formData.append('media_type', 'video');
+  formData.append('duration_ms', String(Math.round(durationMs || 0)));
+  formData.append('video', videoFile);
+  if (thumbnailFile) {
+    formData.append('thumbnail', thumbnailFile);
+  }
+  if (Array.isArray(aiFrames)) {
+    for (const frame of aiFrames.slice(0, 3)) {
+      if (frame) {
+        formData.append('ai_frames', frame);
+      }
+    }
   }
   return request('/submissions', { method: 'POST', body: formData });
 }
@@ -238,7 +287,7 @@ export function getCurrentBatch() {
   return request('/submissions/batch/current', { method: 'GET' });
 }
 
-// 13. Paketi Hakeme Gönder
+// 13. Paketi Uzmana Gönder
 export function submitBatch(batchId) {
   return request('/submissions/batch/submit', {
     method: 'POST',
@@ -256,29 +305,29 @@ export function getBatchDetails(batchId) {
   return request(`/submissions/batches/${batchId}`, { method: 'GET' });
 }
 
-// --- Hakem API ---
+// --- Uzman API ---
 
-// 16. Hakem - Bekleyen Kullanıcı Paketleri
+// 16. Uzman - Bekleyen Kullanıcı Paketleri
 export function getRefereeBatches() {
   return request('/referee/batches', { method: 'GET' });
 }
 
-// 17. Hakem - Paketi Kilitle
+// 17. Uzman - Paketi Kilitle
 export function claimRefereeBatch(userId) {
   return request(`/referee/batches/${userId}/claim`, { method: 'POST' });
 }
 
-// 18. Hakem - Paketi Bırak
+// 18. Uzman - Paketi Bırak
 export function releaseRefereeBatch(userId) {
   return request(`/referee/batches/${userId}/release`, { method: 'POST' });
 }
 
-// 19. Hakem - Paketteki Fotoğrafları Getir
+// 19. Uzman - Paketteki Fotoğrafları Getir
 export function getRefereeBatchSubmissions(userId) {
   return request(`/referee/batches/${userId}/submissions`, { method: 'GET' });
 }
 
-// 20. Hakem - Fotoğrafa Karar Ver
+// 20. Uzman - Fotoğrafa Karar Ver
 export function reviewSubmissionByReferee(id, decision, note = '') {
   return request(`/referee/submissions/${id}/review`, {
     method: 'POST',
@@ -286,7 +335,7 @@ export function reviewSubmissionByReferee(id, decision, note = '') {
   });
 }
 
-// 21. Hakem - Kullanıcıyı Spama Sevk Et
+// 21. Uzman - Kullanıcıyı Spama Sevk Et
 export function flagUserAsSpam(userId, reason) {
   return request(`/referee/users/${userId}/spam`, {
     method: 'POST',
@@ -294,12 +343,12 @@ export function flagUserAsSpam(userId, reason) {
   });
 }
 
-// 22. Hakem - Kara Listedeki Kullanıcılar
+// 22. Uzman - Kara Listedeki Kullanıcılar
 export function getBlacklistedUsers() {
   return request('/referee/blacklist', { method: 'GET' });
 }
 
-// 23. Hakem - Kara Liste Oy
+// 23. Uzman - Kara Liste Oy
 export function voteBlacklistUser(userId, vote, reason = '') {
   return request(`/referee/blacklist/${userId}/vote`, {
     method: 'POST',
